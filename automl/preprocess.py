@@ -14,6 +14,7 @@ from intelligence_base.tools.dask_tools import compute
 from intelligence_base.tools.dask_tools import is_boolean
 from intelligence_base.tools.dask_tools import is_datetime
 from intelligence_base.tools.dask_tools import is_string
+from intelligence_base.tools.dask_tools import validate_column
 from intelligence_base.utils.conf import Setup
 from intelligence_base.utils.status import Status
 from sklearn.base import BaseEstimator
@@ -713,6 +714,14 @@ class PreProcess(BaseEstimator, TransformerMixin):
         """
         # keep only those X rows that have y index
         if y is not None:
+            default_index = config.get("DATA", "INDEX")
+            actual_index = validate_column(default_index, X)
+            if not actual_index:
+                raise ValueError(f"Index column {default_index} not found in X")
+
+            if actual_index != X.index.name:
+                X = X.set_index(actual_index)
+
             # join X and y so that only the rows with target are retained
             X = X.merge(y.to_frame(), left_index=True, right_index=True).drop(
                 columns=[y.name]
@@ -722,6 +731,7 @@ class PreProcess(BaseEstimator, TransformerMixin):
 
     def fit(self, X, y):  # pylint: disable=unused-argument
         """This function fits the data for the submodule"""
+
         # set y, we will use it in transform
         self._y = y
         # get amount column
@@ -744,6 +754,15 @@ class PreProcess(BaseEstimator, TransformerMixin):
 
         # align X and y
         X = self.align_X_y(X, y)
+        if len(X.index) != len(y.index):
+            Status.FAILED(
+                f"Mismatch in number of rows between X and y after alignment. Len X: {len(X.index)}, Len y: {len(y.index)}",
+                self.submodule,
+            )
+
+            raise ValueError(
+                "Mismatch in number of rows between X and y after alignment."
+            )
 
         # reduce to required columns
         X = self.reduce_to_required(X)
@@ -781,6 +800,10 @@ class PreProcess(BaseEstimator, TransformerMixin):
         # align X and y
         if self._y is not None:
             X = self.align_X_y(X, self._y)
+            if len(X.index) != len(self._y.index):
+                raise ValueError(
+                    "Mismatch in number of rows between X and y after alignment."
+                )
             # reset y to release memory
             self._y = None
 
