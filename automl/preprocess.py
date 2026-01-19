@@ -836,6 +836,7 @@ class PreProcess(BaseEstimator, TransformerMixin):
         for col in self.categorical_columns:
             X[col] = X[col].astype("string[pyarrow]")
 
+        X = compute(X)
         if self.categorical_columns:
             Status.INFO(
                 "Imputing missing values for categorical columns",

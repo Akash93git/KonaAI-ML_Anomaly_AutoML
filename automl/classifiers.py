@@ -2,6 +2,7 @@
 """This module contains the code for classifiers."""
 import copy
 import logging
+import secrets
 import sys
 import time
 import warnings
@@ -543,8 +544,9 @@ class BinaryRiskClassifier:
                     continue
 
                 # store model
+                unique_name = f"{tuned_clf.name}_{secrets.randbelow(10000000):05d}"
                 model = Model(
-                    name=tuned_clf.name,
+                    name=unique_name,
                     category="classifier",
                     model=tuned_clf.model,
                     metrics=metrics,
