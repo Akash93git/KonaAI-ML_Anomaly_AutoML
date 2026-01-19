@@ -62,13 +62,16 @@ def main(port: int):
 
     time.sleep(1)  # Wait for the console to be ready
 
-    uvicorn.run(
+    config = uvicorn.Config(
         app=app,
         port=port,
         timeout_graceful_shutdown=5,
         host="0.0.0.0",  # nosec
         access_log=False,
+        server_header=False,  # hide tornado/uvicorn signature
     )
+
+    uvicorn.Server(config).run()
 
 
 if __name__ == "__main__":
