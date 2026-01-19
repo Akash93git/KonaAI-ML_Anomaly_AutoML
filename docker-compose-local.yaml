@@ -1,0 +1,45 @@
+services:
+  webserver:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: webserver
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: konaai-web
+    environment:
+      INTELLIGENCE_PATH: /code/var
+      MPLCONFIGDIR: /code/var/.config/matplotlib
+    ports:
+      - "80:80"
+    volumes:
+      - ./project_data:/code/var
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: konaai-worker
+    environment:
+      INTELLIGENCE_PATH: /code/var
+    volumes:
+      - ./project_data:/code/var
+    restart: unless-stopped
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: scheduler
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: konaai-scheduler
+    environment:
+      INTELLIGENCE_PATH: /code/var
+    volumes:
+      - ./project_data:/code/var
+    restart: unless-stopped
