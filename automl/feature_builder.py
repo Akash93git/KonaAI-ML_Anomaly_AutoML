@@ -16,6 +16,7 @@ from automl.numeric_encoder import NumericEncoder
 from automl.onehot_encoder import CustomOneHotEncoder
 from automl.preprocess import PreProcess
 from automl.submodule import Submodule
+from automl.utils import config
 
 
 class FeatureBuilder(BaseEstimator, TransformerMixin):
@@ -165,6 +166,8 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
                 if self.preprocessor.unknown_category in col
             ]:
                 X = compute(X.drop(unknown_columns, axis=1))
+            index = config.get("DATA", "INDEX")
+            X = X.set_index(index)
 
             # keep only the columns that are present in the feature names
             available_features = [
