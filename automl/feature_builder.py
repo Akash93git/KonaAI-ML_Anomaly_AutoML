@@ -6,6 +6,7 @@ from typing import Dict
 import dask.dataframe as dd
 from intelligence_base.tools.dask_tools import compute
 from intelligence_base.utils.status import Status
+from intelligence_base.tools.dask_tools import validate_column
 from sklearn.base import BaseEstimator
 from sklearn.base import TransformerMixin
 from tqdm import tqdm
@@ -16,6 +17,7 @@ from automl.numeric_encoder import NumericEncoder
 from automl.onehot_encoder import CustomOneHotEncoder
 from automl.preprocess import PreProcess
 from automl.submodule import Submodule
+from automl.utils import config
 
 
 class FeatureBuilder(BaseEstimator, TransformerMixin):
@@ -165,6 +167,13 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
                 if self.preprocessor.unknown_category in col
             ]:
                 X = compute(X.drop(unknown_columns, axis=1))
+            default_index = config.get("DATA", "INDEX")
+            actual_index = validate_column(default_index, X)
+            if not actual_index:
+                raise ValueError(f"Index column {default_index} not found in X")
+
+            if actual_index != X.index.name:
+                X = X.set_index(actual_index)
 
             # keep only the columns that are present in the feature names
             available_features = [

@@ -8,10 +8,11 @@ services:
         GITHUB_TOKEN: ${GITHUB_TOKEN}
     container_name: konaai-web
     environment:
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
       INTELLIGENCE_PATH: /code/var
       MPLCONFIGDIR: /code/var/.config/matplotlib
     ports:
-      - "80:80"
+      - "8080:80"
     volumes:
       - ./project_data:/code/var
     restart: unless-stopped

@@ -5,6 +5,7 @@ FROM python:3.12-slim-bookworm AS builder
 
 # GitHub token for private repository access
 ARG GITHUB_TOKEN
+ENV GITHUB_TOKEN=${GITHUB_TOKEN}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
