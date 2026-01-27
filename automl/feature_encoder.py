@@ -6,6 +6,7 @@ from automl.custom_transformer import CustomFeaturesTransformer
 from automl.datetime_encoder import DateTimeEncoder
 from automl.numeric_encoder import NumericEncoder
 from automl.onehot_encoder import CustomOneHotEncoder
+from automl.text_encoder import TextEncoder
 
 
 class CustomFeatureEncoder:
@@ -17,12 +18,14 @@ class CustomFeatureEncoder:
         onehot_encoder (CustomOneHotEncoder): An instance of CustomOneHotEncoder for encoding categorical features.
         numeric_encoder (NumericEncoder): An instance of NumericEncoder for encoding numeric features.
         custom_features_transformer (CustomFeaturesTransformer): An instance of CustomFeaturesTransformer for custom feature transformations.
+        text_encoder (TextEncoder): An instance of TextEncoder for encoding text features.
     """
 
     onehot_encoder: CustomOneHotEncoder = None
     numeric_encoder: NumericEncoder = None
     datetime_encoder: DateTimeEncoder = None
     custom_features_transformer: CustomFeaturesTransformer = None
+    text_encoder: TextEncoder = None
 
     def get_feature_names_out(self) -> List[str]:
         """
@@ -51,6 +54,9 @@ class CustomFeatureEncoder:
         if self.datetime_encoder is not None:
             feature_names_.extend(self.datetime_encoder.get_feature_names_out())
 
+        if self.text_encoder is not None:
+            feature_names_.extend(self.text_encoder.get_feature_names_out())
+
         return list(set(feature_names_))
 
     def get_column_names_in(self) -> List[str]:
@@ -76,5 +82,8 @@ class CustomFeatureEncoder:
 
         if self.datetime_encoder is not None:
             column_names_.extend(self.datetime_encoder.columns)
+
+        if self.text_encoder is not None:
+            column_names_.extend(self.text_encoder.columns)
 
         return list(set(column_names_))
