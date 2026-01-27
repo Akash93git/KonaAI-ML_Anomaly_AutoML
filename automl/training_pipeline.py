@@ -26,6 +26,7 @@ from automl.model_tracker import ModelTracker
 from automl.numeric_encoder import NumericEncoder
 from automl.preprocess import PreProcess
 from automl.submodule import Submodule
+from automl.text_encoder import TextEncoder
 from automl.validator import DataValidator
 
 # disable mlflow logging
@@ -140,6 +141,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
         range_suffix = NumericEncoder.range_suffix
         power_sign = NumericEncoder.power_sign
         ohe_separator = FeatureBuilder.prefix_separator
+        keyword_separator = TextEncoder.keyword_separator
         datetime_suffixes = [
             DateTimeEncoder.quarter_suffix,
             DateTimeEncoder.month_suffix,
@@ -190,7 +192,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
                 desc = f'This feature represents "{feature_name}" adjusted to fit a bell-shaped curve, making the values more comparable and meaningful.'
             feature_type = "Numeric"
 
-        # Step 4: Check if feature name is from datetime encoding (MOVED BEFORE ONE-HOT ENCODER CHECK)
+        # Step 3: Check if feature name is from datetime encoding (MOVED BEFORE ONE-HOT ENCODER CHECK)
         elif any(
             dt_suffix.lower() in feature_name.lower() for dt_suffix in datetime_suffixes
         ):
@@ -211,6 +213,18 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
                         elif suffix == DateTimeEncoder.weekday_suffix:
                             desc = f'This feature represents the weekday "{value}" of datetime column "{col_name}".'
                         break
+
+        # Step 4: check if feature name is from text encoder
+        elif any(
+            text_ft_name.lower() in feature_name.lower()
+            for text_ft_name in encoder.text_encoder.get_feature_names_out()
+        ):
+
+            if keyword_separator in feature_name:
+                col_name = feature_name.split(keyword_separator)[0]
+                word = feature_name.split(keyword_separator)[1]
+                desc = f'This feature indicates the presence of the keyword "{word}" in text column "{col_name}".'
+            feature_type = "Text"
 
         # Step 5: Check if feature name is from one hot encoding
         elif any(

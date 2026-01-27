@@ -5,8 +5,8 @@ from typing import Dict
 
 import dask.dataframe as dd
 from intelligence_base.tools.dask_tools import compute
-from intelligence_base.utils.status import Status
 from intelligence_base.tools.dask_tools import validate_column
+from intelligence_base.utils.status import Status
 from sklearn.base import BaseEstimator
 from sklearn.base import TransformerMixin
 from tqdm import tqdm
@@ -17,6 +17,7 @@ from automl.numeric_encoder import NumericEncoder
 from automl.onehot_encoder import CustomOneHotEncoder
 from automl.preprocess import PreProcess
 from automl.submodule import Submodule
+from automl.text_encoder import TextEncoder
 from automl.utils import config
 
 
@@ -103,6 +104,14 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
             ).fit(X, y)
             self.encoders.onehot_encoder = ohe
 
+        # check what text columns are present in the data
+        if text_columns := self.preprocessor.text_columns:
+            atp = TextEncoder(
+                columns=text_columns,
+                unknown_replacement=self.preprocessor.unknown_category,
+            ).fit(X, y)
+            self.encoders.text_encoder = atp
+
         return self
 
     def transform(self, X: dd.DataFrame) -> dd.DataFrame:
@@ -157,6 +166,10 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
             # encode the category columns
             if self.encoders.onehot_encoder is not None:
                 X = self.encoders.onehot_encoder.transform(X)
+
+            # encode the text columns
+            if self.encoders.text_encoder is not None:
+                X = self.encoders.text_encoder.transform(X)
 
             # remove the columns with unknown category
             if unknown_columns := [

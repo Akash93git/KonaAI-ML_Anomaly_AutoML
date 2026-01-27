@@ -18,6 +18,7 @@ from automl.feature_builder import FeatureBuilder
 from automl.ml_params import MLParameters
 from automl.numeric_encoder import NumericEncoder
 from automl.submodule import Submodule
+from automl.text_encoder import TextEncoder
 
 # Commented out to avoid OpenAPI schema issues - using Any instead
 # from mlflow.entities.model_registry import RegisteredModel
@@ -169,6 +170,14 @@ class FeatureImportance(BaseModel):
         current_name, _ = (
             current_name.split(power_separator, 1)
             if power_separator in current_name
+            else (current_name, "")
+        )
+
+        text_separator = TextEncoder.keyword_separator
+
+        current_name, _ = (
+            current_name.split(text_separator, 1)
+            if text_separator in current_name
             else (current_name, "")
         )
         if display_name := self._display_mapping.get(

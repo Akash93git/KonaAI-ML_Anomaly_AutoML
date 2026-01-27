@@ -66,6 +66,7 @@ class PreProcess(BaseEstimator, TransformerMixin):
         self.missing_summary: pd.DataFrame = None
         self.encoder = encoder
         self.rare_labels: Dict = {}
+        self.text_columns: List[str] = []
 
     def get_missing_summary(self):
         """
@@ -230,25 +231,15 @@ class PreProcess(BaseEstimator, TransformerMixin):
             )
         return X
 
-    def drop_large_text_columns(
-        self, X: dd.DataFrame, length_threshold=5
-    ) -> dd.DataFrame:
-        """
-        Drops columns from a Dask DataFrame that contain large text based on a specified word count threshold.
-        Parameters:
-        -----------
-        X : dd.DataFrame
-            The input Dask DataFrame from which large text columns will be evaluated and potentially dropped.
-        length_threshold : int, optional (default=5)
-            The word count threshold above which a column is considered a large text column.
+    def get_text_columns(self, X: dd.DataFrame, length_threshold=5) -> List[str]:
+        """_summary_
+
+        Args:
+            X (dd.DataFrame): _description_
+            length_threshold (int, optional): _description_. Defaults to 5.
+
         Returns:
-        --------
-        dd.DataFrame
-            The DataFrame with large text columns dropped if any were found.
-        Notes:
-        ------
-        - A column is considered a large text column if any of its entries have more words than the specified length_threshold.
-        - The function logs the process of evaluating and dropping large text columns using the Status.INFO method.
+            List[str]: _description_
         """
         Status.INFO(
             "Evaluating large text columns",
@@ -265,20 +256,12 @@ class PreProcess(BaseEstimator, TransformerMixin):
 
         text_cols = word_count_df.max().compute()
         text_cols = text_cols[text_cols > 0].index.tolist()
-
-        if text_cols:
-            X = X.drop(text_cols, axis=1)
-            Status.INFO(
-                f"Dropped {len(text_cols)} large text columns",
-                self.submodule,
-                dropped_columns=text_cols,
-            )
-        else:
-            Status.INFO(
-                "No large text columns found.",
-                self.submodule,
-            )
-        return X
+        Status.INFO(
+            f"Total large text columns found: {len(text_cols)}",
+            self.submodule,
+            columns=text_cols,
+        )
+        return text_cols
 
     def get_categorical_columns(self, X) -> List[str]:
         """
@@ -312,7 +295,6 @@ class PreProcess(BaseEstimator, TransformerMixin):
 
         X = self.drop_high_cardinality_columns(X[cat_cols])
         X = self.drop_high_cardinality_columns_by_proportion(X)
-        X = self.drop_large_text_columns(X)
         return X.columns.tolist()
 
     def get_datetime_columns(self, X) -> List[str]:
@@ -387,6 +369,11 @@ class PreProcess(BaseEstimator, TransformerMixin):
             col for col in self.datetime_columns if col not in cols_to_remove
         ]
 
+        # update text columns
+        self.text_columns = [
+            col for col in self.text_columns if col not in cols_to_remove
+        ]
+
         # dont drop any columns that are in the encoder
         features_to_keep = self.encoder.get_feature_names_out()
 
@@ -410,6 +397,7 @@ class PreProcess(BaseEstimator, TransformerMixin):
             + self.numeric_columns
             + self.datetime_columns
             + features_to_keep
+            + self.text_columns
         ]
         Status.INFO(
             f"Reduced data to {len(X.columns)} columns.",
@@ -746,11 +734,19 @@ class PreProcess(BaseEstimator, TransformerMixin):
         remaining_columns = [col for col in X.columns if col != amount_col]
         self.datetime_columns = self.get_datetime_columns(X[remaining_columns])
 
-        # get categorical columns
+        # get text columns
         remaining_columns = [
             col for col in remaining_columns if col not in self.datetime_columns
         ]
+
+        self.text_columns = self.get_text_columns(X[remaining_columns])
+
+        # get categorical columns
+        remaining_columns = [
+            col for col in remaining_columns if col not in self.text_columns
+        ]
         self.categorical_columns = self.get_categorical_columns(X[remaining_columns])
+        self.categorical_columns = self.categorical_columns
 
         # align X and y
         X = self.align_X_y(X, y)
@@ -825,7 +821,7 @@ class PreProcess(BaseEstimator, TransformerMixin):
         # impute for test patterns
         # This is being done to make sure that test patterns are not dropped during missing value assessment
         test_patterns = self.get_test_patterns(X)
-        X = self.drop_missing(X, exclude=test_patterns)
+        X = self.drop_missing(X, exclude=[test_patterns, self.text_columns])
 
         # update categorical columns based on available columns
         self.categorical_columns = [
