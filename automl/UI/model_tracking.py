@@ -501,7 +501,7 @@ class ModelTrackerUI:
         self, feature_importance: List[FeatureImportance]
     ) -> None:
         """Draw the feature importance chart"""
-        # filter out features with zero importance or None feature names
+        #  Filter & sort feature importance
         feature_importance = [
             fi
             for fi in feature_importance
@@ -513,52 +513,63 @@ class ModelTrackerUI:
 
         features = [fi.display_name for fi in feature_importance]
         feature_types = [fi.type for fi in feature_importance]
-        # descriptions = [fi.description for fi in feature_importance]
 
-        # Define unique feature types and assign colors
-        unique_types = set(feature_types)  # Get unique feature types
-        # Assign colors to each feature type (you can customize these colors)
+        concern_counts = [fi.concern_counts or 0 for fi in feature_importance]
+        no_concern_counts = [fi.no_concern_counts or 0 for fi in feature_importance]
+
+        # ── Your existing color map and type_to_data logic ──
+        unique_types = set(feature_types)
         type_color_map = {
-            # Generate distinct colors for each feature type using HSL.
-            # The lightness (70%) and saturation (50%) values were chosen to ensure
-            # the colors are visually distinct and balanced for most displays.
-            type_name: self._generate_hsl_color(i, len(unique_types))
-            for i, type_name in enumerate(unique_types)
+            t: self._generate_hsl_color(i, len(unique_types))
+            for i, t in enumerate(unique_types)
         }
 
-        # Group features by type
-        type_to_data = defaultdict(
-            lambda: [0] * len(features)
-        )  # Placeholder for stacking
-        for idx, _ in enumerate(features):
-            t = feature_importance[idx].type
-            type_to_data[t][idx] = feature_importance[idx].importance
+        type_to_data = defaultdict(lambda: [0] * len(features))
+        for idx, fi in enumerate(feature_importance):
+            t = fi.type
+            type_to_data[t][idx] = fi.importance
 
-        # Create one series per feature type
-        series_data = []
-        series_data.extend(
+        series_data = [
             {
                 "name": t,
                 "type": "bar",
-                "stack": "total",  # Optional stacking
+                "stack": "total",
                 "itemStyle": {"color": type_color_map[t]},
                 "data": type_to_data[t],
             }
             for t in unique_types
-        )
+        ]
 
-        # chart configuration
+        # Chart Configuration ────────────────────────────────────────────────
         chart_config = {
             "title": False,
             "tooltip": {
                 "trigger": "axis",
                 "axisPointer": {"type": "shadow"},
+                "confine": True,  # keeps tooltip inside viewport
+                "extraCssText": "max-width:380px; white-space:pre-wrap; font-family:monospace;",
+                ":formatter": f"""
+                    function (params) {{
+                        if (!params || params.length === 0) return '';
+
+                        const idx = params[0].dataIndex;
+                        const feat = params[0].name;
+                        let total = 0;
+                        params.forEach(p => {{ total += (p.value || 0); }});
+
+                        const types     = {feature_types};
+                        const concern   = {concern_counts};
+                        const no_concern = {no_concern_counts};
+
+                        return feat + '\\n' +
+                            'Type       : ' + (types[idx] || '—').padEnd(12) + '\\n' +
+                            'Importance : ' + total.toFixed(4).padStart(8) + '\\n' +
+                            'Concern    : ' + String(concern[idx]).padStart(6) + '\\n' +
+                            'No Concern : ' + String(no_concern[idx]).padStart(6);
+                    }}
+                """,
             },
-            "legend": {
-                "show": True,
-                "type": "scroll",  # Optional: scroll if too many types
-                "selectedMode": True,  # Allow legend interaction
-            },
+            "legend": {"show": True, "type": "scroll"},
             "yAxis": {
                 "type": "category",
                 "data": features,
@@ -571,16 +582,11 @@ class ModelTrackerUI:
                 "type": "value",
                 "name": "Importance",
                 "nameLocation": "middle",
-                "nameGap": 30,
-                "nameTextStyle": {
-                    "align": "center",
-                    "verticalAlign": "top",
-                },
+                "nameGap": 35,
             },
             "series": series_data,  # Use the series data created above
-            "grid": {"containLabel": True},
+            "grid": {"containLabel": True, "left": "15%", "right": "5%"},
         }
-
         total_features = len(features)
         single_feature_height = 22  # Height of each feature row in pixels
         min_height = 400  # Minimum height for the chart
