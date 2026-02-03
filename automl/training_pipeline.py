@@ -19,7 +19,6 @@ from automl.datetime_encoder import DateTimeEncoder
 from automl.feature_builder import FeatureBuilder
 from automl.feature_encoder import CustomFeatureEncoder
 from automl.feature_selection import FeatureSelection
-from automl.model import FeatureImportance
 from automl.model import Model
 from automl.model_tracker import Experiment
 from automl.model_tracker import ModelTracker
@@ -94,6 +93,27 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
         )
         patterns_data = patterns_data[[pattern_id_col, pattern_description_col]]
         return patterns_data
+
+    def _compute_feature_concern_counts(self, X: dd.DataFrame, y: dd.Series) -> dict:
+        """
+        Returns:
+            {
+                feature_name: (concern_counts, no_concern_counts)
+            }
+        """
+        counts = {}
+
+        # Convert y once
+        y = y.compute()
+
+        for col in X.columns:
+            feature_series = X[col].compute()
+            active_mask = feature_series != 0
+            concern = ((active_mask) & (y == 1)).sum()
+            no_concern = ((active_mask) & (y == 0)).sum()
+            counts[col] = (int(concern), int(no_concern))
+
+        return counts
 
     def fit(self, X: dd.DataFrame, y: dd.Series) -> List[Model]:
         """
@@ -256,24 +276,31 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
                 if not model.feature_importance:
                     continue
 
-                # feature_importance is now a List[FeatureImportance] objects
-                updated_feature_importance: List[FeatureImportance] = []
+                # Compute counts ONCE per model
+                X_dff = model.training_data
+                y = X_dff.pop("target")
+
+                feature_counts = self._compute_feature_concern_counts(X_dff, y)
+
+                updated_feature_importance = []
 
                 for feature_obj in model.feature_importance:
-                    # Get the feature name from the FeatureImportance object
                     feature_name = feature_obj.feature_name
 
                     # Get description and type
                     desc, f_type = self._assign_desc(feature_name, model.encoders)
 
-                    # Update the FeatureImportance object with new description, type, and submodule
                     feature_obj.description = desc
                     feature_obj.type = f_type
 
-                    # Keep the object in the list
+                    # Concern / No Concern
+                    if feature_name in feature_counts:
+                        c, nc = feature_counts[feature_name]
+                        feature_obj.concern_counts = c
+                        feature_obj.no_concern_counts = nc
+
                     updated_feature_importance.append(feature_obj)
 
-                # Update the model's feature_importance with the updated list
                 model.feature_importance = updated_feature_importance
             except BaseException as _e:
                 Status.FAILED(

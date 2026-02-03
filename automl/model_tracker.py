@@ -378,7 +378,9 @@ class ModelTracker(BaseModel):
 
             return model
         except Exception as e:
-            Status.FAILED("Can not load model", self.submodule_obj, error=str(e))
+            Status.FAILED(
+                "Can not load model", self.submodule_obj, error=str(e), traceback=True
+            )
             return None
 
     def delete_experiment(self, experiment_id: UUID) -> bool:

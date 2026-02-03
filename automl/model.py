@@ -124,7 +124,17 @@ class FeatureImportance(BaseModel):
     display_name: Optional[str] = Field(
         None, title="Display Name", description="The display name of the feature"
     )
+    concern_counts: int = Field(
+        0,
+        title="Number of Concerns",
+        description="The number of concerns associated with the feature",
+    )
 
+    no_concern_counts: int = Field(
+        0,
+        title="Number of No Concerns",
+        description="The number of no concerns associated with the feature",
+    )
     submodule: Optional[Submodule] = None
 
     _display_mapping: ClassVar[Dict[str, str]] = (
