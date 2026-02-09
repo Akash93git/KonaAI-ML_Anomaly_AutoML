@@ -1,5 +1,6 @@
 # # Copyright (C) KonaAI - All Rights Reserved
 """This module is used to explain the prediction for a given transaction ID"""
+import json
 from datetime import datetime
 from typing import List
 from typing import Optional
@@ -25,6 +26,143 @@ from automl.model_tracker import ModelTracker
 from automl.prediction_pipeline import PredictionPipeline
 from automl.submodule import Submodule
 from automl.utils import config
+
+# --- SHAP XGBoost base_score hotfix monkey patch ---
+import shap.explainers._tree as shap_tree
+
+try:
+    import shap.explainers.other._ubjson as _shap_ubjson
+    _orig_decode_ubjson = _shap_ubjson.decode_ubjson_buffer
+
+    def _patched_decode_ubjson_buffer(fp):
+        jmodel = _orig_decode_ubjson(fp)
+        try:
+            learner = jmodel.get("learner")
+            if learner and isinstance(learner, dict):
+                lmp = learner.get("learner_model_param")
+                if lmp and isinstance(lmp, dict):
+                    bs = lmp.get("base_score")
+                    if isinstance(bs, str) and bs.startswith("[") and bs.endswith("]"):
+                        cleaned = bs.strip("[]").strip()
+                        try:
+                            lmp["base_score"] = float(cleaned)
+                        except Exception:
+                            pass
+                    nc = lmp.get("num_class")
+                    if isinstance(nc, str) and nc.startswith("[") and nc.endswith("]"):
+                        try:
+                            lmp["num_class"] = int(nc.strip("[]").strip())
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        return jmodel
+
+    _shap_ubjson.decode_ubjson_buffer = _patched_decode_ubjson_buffer
+except Exception:
+    pass
+else:
+    # Also ensure the symbol imported into shap.explainers._tree is replaced
+    try:
+        shap_tree.decode_ubjson_buffer = _patched_decode_ubjson_buffer
+    except Exception:
+        pass
+
+_orig_xgb_loader_init = shap_tree.XGBTreeModelLoader.__init__
+
+def _patched_xgb_loader_init(self, model):
+    # Fix the model configuration before the original __init__ processes it
+    try:
+        # If the model is a string (JSON config), fix the base_score and num_class
+        if isinstance(model, str):
+            import json
+            config = json.loads(model)
+            # Navigate to the learner_model_param
+            if "learner" in config and "learner_model_param" in config["learner"]:
+                lmp = config["learner"]["learner_model_param"]
+                
+                # Fix base_score
+                bs = lmp.get("base_score")
+                if isinstance(bs, str) and bs.startswith("["):
+                    cleaned = bs.strip("[]").strip()
+                    try:
+                        # Convert to float (handles scientific notation automatically)
+                        lmp["base_score"] = float(cleaned)
+                    except (ValueError, TypeError):
+                        pass
+                
+                # Fix num_class
+                nc = lmp.get("num_class")
+                if isinstance(nc, str) and nc.startswith("["):
+                    cleaned = nc.strip("[]").strip()
+                    try:
+                        lmp["num_class"] = int(cleaned)
+                    except (ValueError, TypeError):
+                        pass
+                
+                model = json.dumps(config)
+    except Exception:
+        pass
+    
+    # Now call the original __init__ with the potentially fixed model
+    # Now call the original __init__ with the potentially fixed model
+    try:
+        _orig_xgb_loader_init(self, model)
+    except ValueError as e:
+        # Handle cases where SHAP failed converting base_score (e.g. "[9.650924E-2]")
+        msg = str(e)
+        if "could not convert string to float" in msg or "base_score" in msg:
+            try:
+                import xgboost as xgb
+
+                # Try to rebuild a Booster from the model's JSON config with corrected types
+                if hasattr(model, "save_config"):
+                    try:
+                        cfg = json.loads(model.save_config())
+                    except Exception:
+                        cfg = None
+                    if cfg and "learner" in cfg and "learner_model_param" in cfg["learner"]:
+                        lmp = cfg["learner"]["learner_model_param"]
+                        bs = lmp.get("base_score")
+                        if isinstance(bs, str) and bs.startswith("["):
+                            cleaned = bs.strip("[]").strip()
+                            try:
+                                lmp["base_score"] = float(cleaned)
+                            except Exception:
+                                pass
+                        nc = lmp.get("num_class")
+                        if isinstance(nc, str) and nc.startswith("["):
+                            cleaned = nc.strip("[]").strip()
+                            try:
+                                lmp["num_class"] = int(cleaned)
+                            except Exception:
+                                pass
+
+                        # create a fresh Booster and load corrected config
+                        try:
+                            tmp = xgb.Booster()
+                            tmp.load_config(json.dumps(cfg))
+                            _orig_xgb_loader_init(self, tmp)
+                            return
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        # re-raise original error if recovery failed
+        raise
+
+    # After original init, ensure base_score is a float
+    try:
+        if hasattr(self, 'base_score') and isinstance(self.base_score, str):
+            if self.base_score.startswith("["):
+                self.base_score = self.base_score.strip("[]").strip()
+            self.base_score = float(self.base_score)
+    except Exception:
+        pass
+
+shap_tree.XGBTreeModelLoader.__init__ = _patched_xgb_loader_init
+# --- end monkey patch ---
+
 
 
 class ExplainedFeature(BaseModel):
@@ -145,10 +283,63 @@ class PredictionExplainer:
                 self.submodule_obj,
                 transaction_id=self.transaction_id,
                 error=str(e),
-                traceback=False,
+                traceback=True,
             )
             return None
 
+    def _sanitize_xgb_booster(self, estimator):
+        """
+        Fix malformed XGBoost booster config (base_score like "[0.1]")
+        so SHAP can load it.
+        """
+        try:
+            if not hasattr(estimator, "get_booster"):
+                return estimator
+
+            booster = estimator.get_booster()
+            cfg = json.loads(booster.save_config())
+
+            # Fix base_score in the config
+            bs = cfg.get("learner", {}).get("learner_model_param", {}).get("base_score")
+            if isinstance(bs, str):
+                if bs.startswith("[") and bs.endswith("]"):
+                    cleaned = bs.strip("[]").strip()
+                    try:
+                        # Convert to float (handles scientific notation automatically)
+                        bs_float = float(cleaned)
+                        cfg["learner"]["learner_model_param"]["base_score"] = bs_float
+                        
+                        # Also fix num_class if it exists and has brackets
+                        num_class = cfg.get("learner", {}).get("learner_model_param", {}).get("num_class")
+                        if isinstance(num_class, str) and num_class.startswith("[") and num_class.endswith("]"):
+                            nc_cleaned = num_class.strip("[]").strip()
+                            try:
+                                cfg["learner"]["learner_model_param"]["num_class"] = int(nc_cleaned)
+                            except (ValueError, TypeError):
+                                pass
+                        
+                        booster.load_config(json.dumps(cfg))
+
+                        Status.INFO(
+                            f"Sanitized XGB base_score from {bs} → {bs_float}",
+                            self.submodule_obj,
+                            transaction_id=self.transaction_id,
+                        )
+                    except (ValueError, TypeError) as e:
+                        Status.WARNING(
+                            f"Failed to convert base_score: {e}",
+                            self.submodule_obj,
+                            transaction_id=self.transaction_id,
+                        )
+
+        except Exception as e:
+            Status.WARNING(
+                f"Booster sanitize failed: {e}",
+                self.submodule_obj,
+                transaction_id=self.transaction_id,
+            )
+        return estimator
+    
     def _get_explainer_data(self) -> ExplainationOutput:
 
         output = ExplainationOutput()
@@ -332,7 +523,23 @@ class PredictionExplainer:
         explainer = None
         shap_values = None
         if model.algo_type == AlgoType.TREE.value:
-            explainer = shap.TreeExplainer(base_estimator)
+            
+            # detect XGBoost specifically
+            if hasattr(base_estimator, "get_booster"):
+                self._sanitize_xgb_booster(base_estimator)
+                booster = base_estimator.get_booster()
+
+                Status.INFO(
+                    "Using XGBoost Booster directly for SHAP",
+                    self.submodule_obj,
+                    transaction_id=self.transaction_id,
+                )
+
+                explainer = shap.TreeExplainer(booster)
+
+            else:
+                # other models
+                explainer = shap.TreeExplainer(base_estimator)
             shap_values = explainer.shap_values(
                 data[feature_names], check_additivity=False
             )
