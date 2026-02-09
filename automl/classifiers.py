@@ -544,7 +544,7 @@ class BinaryRiskClassifier:
                     continue
 
                 # store model
-                unique_name = f"{tuned_clf.name}_{secrets.randbelow(10000000):05d}"
+                unique_name = f"{tuned_clf.name}_{secrets.randbelow(100000):05d}"
                 model = Model(
                     name=unique_name,
                     category="classifier",
