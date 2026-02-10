@@ -47,20 +47,25 @@ else:
     print(f"Assets folder not found: {assets_dir}")
 
 # =============================================
-# 2. Include .ini / .sql files from automl/ (recursive)
+# 2. Include .ini / .sql files from selected folders (recursive)
 # =============================================
-automl_dir = project_root / 'automl'
+config_folders = [
+    project_root / 'automl',
+    project_root / 'features',
+]
 
-if automl_dir.is_dir():
-    print(f"Collecting config & sql files from: {automl_dir}")
-    for ext_pattern in ["**/*.ini", "**/*.sql"]:
-        for file_path in automl_dir.glob(ext_pattern):
-            rel_path = file_path.relative_to(project_root).as_posix()
-            dest_folder = file_path.parent.relative_to(project_root).as_posix()
-            print(f'  → {rel_path}  →  {dest_folder}')
-            datas.append((str(file_path), dest_folder))
-else:
-    print(f"automl folder not found: {automl_dir}")
+for folder in config_folders:
+    if folder.is_dir():
+        print(f"Collecting config & sql files from: {folder}")
+        for ext_pattern in ["**/*.ini", "**/*.sql"]:
+            for file_path in folder.glob(ext_pattern):
+                rel_path = file_path.relative_to(project_root).as_posix()
+                dest_folder = file_path.parent.relative_to(project_root).as_posix()
+                print(f'  → {rel_path}  →  {dest_folder}')
+                datas.append((str(file_path), dest_folder))
+    else:
+        print(f"Folder not found: {folder}")
+
 
 # =============================================
 # 3. Collect third-party library data & binaries
