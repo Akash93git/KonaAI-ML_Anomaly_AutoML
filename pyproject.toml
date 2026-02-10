@@ -14,6 +14,7 @@ dependencies = [
     "xgboost==3.1.1",
     "spacy>=3.8.11",
     "en-core-web-sm",
+    "pyinstaller>=6.18.0",
 ]
 
 [tool.uv.sources]
