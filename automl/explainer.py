@@ -178,6 +178,8 @@ class ExplainedFeature(BaseModel):
     description: str = Field(None, description="Description of the feature")
     contribution_percent: float = Field(None, description="Importance of the feature")
     value: Union[str, float, bool] = Field(None, description="Value of the feature")
+    concern_counts: int = Field(None, description="Number of concern predictions")
+    no_concern_counts: int = Field(None, description="Number of no-concern predictions")
 
 
 class ExplainationOutput(BaseModel):
@@ -341,7 +343,6 @@ class PredictionExplainer:
         return estimator
     
     def _get_explainer_data(self) -> ExplainationOutput:
-
         output = ExplainationOutput()
         output.transaction_id = self.transaction_id
         output.transaction_id_field_name = config.get("DATA", "INDEX")
@@ -357,7 +358,6 @@ class PredictionExplainer:
             return self._handle_explanation_error(
                 "Multiple transactions for given transaction id found.", output
             )
-
         Status.INFO(
             "Features data loaded for AutoML explaination",
             self.submodule_obj,
@@ -370,11 +370,9 @@ class PredictionExplainer:
 
         # now its safe to convert to a single row of data
         data_series: pd.Series = data.iloc[0]
-
         # get the transaction ID
         output.transaction_id = int(data_series[transaction_id_field])
         output.transaction_id_field_name = transaction_id_field
-
         # get the model
         model_col = config.get("OUTPUT", "Model_Column")
         model_name = data_series[model_col]
@@ -383,7 +381,6 @@ class PredictionExplainer:
 
         mt = ModelTracker(submodule_obj=self.submodule_obj)
         model: Model = mt.get_model_by_name(model_name)
-
         # can compute display names correctly
         if getattr(model, "submodule", None) is None:
             model.submodule = self.submodule_obj
@@ -391,40 +388,40 @@ class PredictionExplainer:
                 f"PredictionExplainer: model.submodule set to {self.submodule_obj} "
                 f"for model {model_name}"
             )
-
         # Trigger feature_importance (this will populate display_name internally)
         _ = model.feature_importance
+
+        fi_count_map = {
+            fi.feature_name: {
+                "concern": fi.concern_counts,
+                "no_concern": fi.no_concern_counts,
+            }
+            for fi in model.feature_importance
+        }
 
         if model.training_data is None or len(model.training_data) == 0:
             return self._handle_explanation_error(
                 "Older models do not support explanations. Train a new model to get explanations.",
                 output,
             )
-
         # get the metadata
         experiment_col = config.get("OUTPUT", "EXPERIMENT_NAME_COLUMN")
         date_col = config.get("OUTPUT", "Date_Column")
         prediction_col = config.get("OUTPUT", "Prediction_Column")
         prediction_prob_col = config.get("OUTPUT", "Prediction_Probability_Column")
 
-        # get the experiment name
-        experiment_name = data_series[experiment_col]
-        output.experiment_name = experiment_name
-
+        output.experiment_name = data_series[experiment_col]
         # get the prediction conclusion
         output.predicted_concern = bool(data_series[prediction_col])
 
-        # get the prediction date
         predicted_date: Timestamp = pd.to_datetime(data_series[date_col])
         output.prediction_date = (
             predicted_date.to_pydatetime() if predicted_date else None
         )
-
         # get the amount value
         amount_column, amount_value = self._get_amount_info()
         output.amount_value = amount_value or None
         output.amount_field_name = amount_column
-
         Status.INFO(
             "Model loaded for AutoML explaination",
             self.submodule_obj,
@@ -439,7 +436,6 @@ class PredictionExplainer:
                 "No contributing features because the prediction probability is 0",
                 output,
             )
-
         # get the feature explanations
         features_explaination = self._explain_transaction(
             model, data, output.prediction_probability, model.training_data
@@ -448,28 +444,32 @@ class PredictionExplainer:
             return self._handle_explanation_error(
                 "No contributing features found.", output
             )
-
         # generate values for features explaination
         features_explaination = self._generate_values(
             features_explaination, data, model, amount_value
         )
-
         Status.INFO(
             "Explaination ready for AutoML explaination",
             self.submodule_obj,
             transaction_id=self.transaction_id,
         )
-
         # create features list (use Display_Name when present)
         features: List[ExplainedFeature] = []
         for feature in features_explaination.to_dict(orient="records"):
-            display_name = feature.get("Display_Name") or feature["Feature"]
+            feature_name = feature["Feature"]
+            display_name = feature.get("Display_Name") or feature_name
+            counts = fi_count_map.get(
+                feature_name, {"concern": 0, "no_concern": 0}
+            )
+
             features.append(
                 ExplainedFeature(
                     name=display_name,
                     description=feature.get("Description"),
                     contribution_percent=float(feature["Contribution_Percent"]),
                     value=feature.get("Value"),
+                    concern_counts=counts["concern"],
+                    no_concern_counts=counts["no_concern"],
                 )
             )
 

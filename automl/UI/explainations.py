@@ -169,7 +169,6 @@ class PredictionExplainerUI:
     def _clear_explanation(self):
         self.explanation = None
         self._draw_widgets.refresh()
-
     def _draw_echart(self, data: List[ExplainedFeature]):
         if not data:
             return
@@ -180,6 +179,25 @@ class PredictionExplainerUI:
             "tooltip": {
                 "trigger": "axis",
                 "axisPointer": {"type": "shadow"},
+                "confine": True,                    # recommended – prevents tooltip overflow
+                "extraCssText": "max-width: 340px; white-space: pre-wrap; font-family: monospace;",
+                ":formatter": """
+                    function (params) {
+                        if (!params || !params.length) return '';
+                        
+                        const d = params[0].data;
+                        
+                        const contrib   = Number(d.value).toFixed(2) + '%';
+                        const concern   = String(d.concern_counts ?? 0);
+                        const no_concern = String(d.no_concern_counts ?? 0);
+                        
+                        return d.name + '\\n' +
+                            '─────────────────────────────\\n' +
+                            'Contribution    : ' + contrib.padStart(10) + '\\n' +
+                            'Concern Counts  : ' + concern.padStart(10)   + '\\n' +
+                            'No Concern Counts: ' + no_concern.padStart(10);
+                    }
+                """,
             },
             "xAxis": {
                 "type": "value",
@@ -207,6 +225,8 @@ class PredictionExplainerUI:
                             "value": item["contribution_percent"],
                             "name": item["name"],
                             "description": item["description"],
+                            "concern_counts": item.get("concern_counts", 0),
+                            "no_concern_counts": item.get("no_concern_counts", 0),
                             "itemStyle": {
                                 "color": (
                                     "green"
