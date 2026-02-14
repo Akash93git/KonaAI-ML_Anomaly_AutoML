@@ -25,3 +25,13 @@ jobs:
 
       - name: Login to Azure Container Registry
         run: az acr login --name ${{ secrets.ACR_NAME }}
+        
+      - name: Build and push Docker image
+        run: |
+          IMAGE=${{ secrets.ACR_LOGIN_SERVER }}/konaai-aks/ml
+          docker build -f Dockerfile -t $IMAGE:${{ github.sha }} --target webserver --no-cache .
+          docker push $IMAGE:${{ github.sha }}
+
+          # Optional: also push "latest"
+          docker tag $IMAGE:${{ github.sha }} $IMAGE:latest
+          docker push $IMAGE:latest
