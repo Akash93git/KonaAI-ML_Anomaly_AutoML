@@ -1,5 +1,8 @@
 name: AKS-DIT_UI
 on:
+  push:
+    branches:
+      - AK_test
   workflow_dispatch:
 jobs:
   setup:
