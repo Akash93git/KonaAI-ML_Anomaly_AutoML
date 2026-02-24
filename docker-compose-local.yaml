@@ -11,6 +11,7 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN}
       INTELLIGENCE_PATH: /code/var
       MPLCONFIGDIR: /code/var/.config/matplotlib
+      SERVICE_NAME: web
     ports:
       - "8080:80"
     volumes:
@@ -27,6 +28,7 @@ services:
     container_name: konaai-worker
     environment:
       INTELLIGENCE_PATH: /code/var
+      SERVICE_NAME: worker
     volumes:
       - ./project_data:/code/var
     restart: unless-stopped
@@ -41,6 +43,7 @@ services:
     container_name: konaai-scheduler
     environment:
       INTELLIGENCE_PATH: /code/var
+      SERVICE_NAME: scheduler
     volumes:
       - ./project_data:/code/var
     restart: unless-stopped
