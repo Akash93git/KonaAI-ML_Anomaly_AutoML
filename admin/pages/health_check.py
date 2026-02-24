@@ -6,7 +6,6 @@ from typing import Optional
 
 from intelligence_base.butler.celery_broker import get_broker_url
 from intelligence_base.utils.auth import generate_token
-from intelligence_base.utils.custom_logger import app_logger
 from intelligence_base.utils.database_config import SQLDatabaseManager
 from intelligence_base.utils.global_config import GlobalSettings
 from intelligence_base.utils.notification import EmailNotification
@@ -294,7 +293,7 @@ async def send_test_email(result_label, button: ui.button):
                 if not notifier.is_connected():
                     raise RuntimeError("Failed to connect to email server")
 
-                notifier.attach(app_logger.log_file_path)
+                notifier.attach(Status._get_logger().log_file_path)
                 notifier.add_content("This is a test email", "Sample content")
                 if not notifier.send(subject="Test Email"):
                     raise RuntimeError("Failed to send email. Contact support.")

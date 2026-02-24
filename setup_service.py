@@ -3,9 +3,14 @@
 This script is the entry point for the KonaAI Intelligence Server.
 It allows you to run either the web server or the worker process.
 """
-import argparse
+import sys
 import os
+# MUST be before any internal imports
+if len(sys.argv) > 1:
+    os.environ["SERVICE_NAME"] = sys.argv[1]
 
+
+import argparse
 from intelligence_base.utils.conf import ENVIRONMENT_VAR_NAME
 
 import external_dependencies
@@ -57,12 +62,19 @@ def main():
     )
     args = parser.parse_args()
 
+    # -----------------------------------
+    # Set SERVICE_NAME based on mode
+    # -----------------------------------
+    os.environ["SERVICE_NAME"] = args.mode
+    print(f"SERVICE_NAME set to '{args.mode}'")
+
     if args.mode == "worker":
         worker_main()
     elif args.mode == "web":
         webserver_main(port=args.port)
     elif args.mode == "scheduler":
         scheduler_main()
+
 
 
 if __name__ == "__main__":
