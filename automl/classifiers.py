@@ -36,13 +36,15 @@ from sklearn.model_selection import TunedThresholdClassifierCV
 from sklearn.tree import DecisionTreeClassifier
 from tqdm import tqdm
 from xgboost import XGBClassifier
-
+from captum.attr import ShapleyValueSampling
+import torch
 from automl.model import ConfusionMatrix
 from automl.model import FeatureImportance
 from automl.model import Model
 from automl.model import ModelMetrics
 from automl.splitter import split_train_test
 from automl.submodule import Submodule
+from automl.nureal_network import NeuralNetworkClassifier
 
 # import classifiers
 
@@ -68,11 +70,13 @@ class AlgoType(Enum):
         TREE (str): Represents tree-based algorithms (e.g., decision trees, random forests).
         LINEAR (str): Represents linear algorithms (e.g., logistic regression, linear SVM).
         KERNEL (str): Represents kernel-based algorithms (e.g., SVM with RBF kernel).
+        NEURAL_NETWORK (str): Represents neural network algorithms.
     """
 
     TREE = "tree"
     LINEAR = "linear"
     KERNEL = "kernel"
+    NEURAL_NETWORK = "neural_network"
 
 
 class CustomClassifier(BaseEstimator):
@@ -109,6 +113,33 @@ class CustomClassifier(BaseEstimator):
         self.params = params
         self.n_trials = n_trials
         self.algo_type = algo_type
+        
+    @staticmethod
+    def compute_nn_feature_importance(nn_classifier, X_sample, feature_names):
+        """
+        Compute feature importances for a NeuralNetworkClassifier using Shapley Value Sampling.
+        Args:
+            nn_classifier (NeuralNetworkClassifier): The trained NN classifier (with scaler).
+            X_sample (np.ndarray or pd.DataFrame): Raw (unscaled) input features.
+            feature_names (list): List of feature names.
+        Returns:
+            dict: Mapping of feature name -> mean absolute SHAP importance.
+        """
+        # Scale input using the classifier's fitted scaler
+        X_scaled = nn_classifier.scaler.transform(X_sample)
+
+        nn_classifier.model.eval()
+
+        inputs = torch.tensor(X_scaled, dtype=torch.float32)
+
+        # SHAP using Shapley Value Sampling
+        shap_explainer = ShapleyValueSampling(nn_classifier.model)
+
+        shap_values = shap_explainer.attribute(inputs, target=1)
+
+        importance = torch.mean(torch.abs(shap_values), dim=0).detach().numpy()
+
+        return dict(zip(feature_names, importance))
 
     def get_feature_importance(
         self, X_train: dd.DataFrame, submodule: Submodule
@@ -138,26 +169,59 @@ class CustomClassifier(BaseEstimator):
             as changes in order can cause errors during prediction pipeline execution.
         """
         importances = []
-        __importances = []
 
-        if hasattr(self.model, self.feature_importance_property):
+        # -----------------------------
+        # NEURAL NETWORK SHAP
+        # -----------------------------
+        if isinstance(self.model, NeuralNetworkClassifier):
+            try:
+                # convert dask -> pandas if needed
+                X_sample = X_train.compute() if hasattr(X_train, "compute") else X_train
+
+                feature_map = CustomClassifier.compute_nn_feature_importance(
+                    self.model,
+                    X_sample.values,
+                    list(X_sample.columns),
+                )
+
+                for name, importance in feature_map.items():
+                    importances.append(
+                        FeatureImportance(
+                            feature_name=name,
+                            importance=round(float(importance), 4),
+                            description="",
+                            type="",
+                            submodule=submodule,
+                            display_name="",
+                        )
+                    )
+
+            except Exception as e:
+                Status.WARNING("Failed to compute NN feature importance", error=e)
+
+            return importances
+
+        # -----------------------------
+        # SKLEARN MODELS
+        # -----------------------------
+        if self.feature_importance_property and hasattr(self.model, self.feature_importance_property):
 
             if self.feature_importance_property == "coef_":
                 __importances = [abs(item) for item in self.model.coef_[0]]
             elif self.feature_importance_property == "feature_importances_":
                 __importances = [abs(item) for item in self.model.feature_importances_]
+            else:
+                __importances = []
 
             if len(X_train.columns) != len(__importances):
                 Status.INVALID_INPUT("Length of features and importances is not same")
-                return {}
+                return []
 
-            _importances = list(zip(X_train.columns, __importances))
             # NOTE: Do not sort the importances as it will change the order of features,
             # when we are using the feature_importance in the prediction pipeline,
             # if the order of features is changed, it will cause an error.
-            _importances = {f: round(float(i), 4) for f, i in _importances}
+            _importances = {f: round(float(i), 4) for f, i in zip(X_train.columns, __importances)}
 
-            importances: List[FeatureImportance] = []
             for name, importance in _importances.items():
                 importances.append(
                     FeatureImportance(
@@ -314,6 +378,24 @@ class BinaryRiskClassifier:
                 n_trials=150,
                 algo_type=AlgoType.TREE,
             ),
+            CustomClassifier(
+                name = "Neural Network",
+                model = NeuralNetworkClassifier(),
+                feature_importance_property = None,
+                params={
+                    "num_layers": [1,2,3,4],
+                    "hidden_dim": [32,64,128],
+                    "activation": ["relu","tanh","leaky_relu"],
+                    "normalization": ["none","batch","layer"],
+                    "dropout": [True, False],
+                    "dropout_rate": [0.1,0.2,0.3,0.4],
+                    "lr": [0.0001,0.001,0.01],
+                    "batch_size": [16,32,64],
+                    "epochs": [10,20,30],
+                    },
+                    n_trials=50,
+                    algo_type=AlgoType.NEURAL_NETWORK,
+                            )
         ]
 
     def tune_hyperparameters(  # pylint: disable=too-many-positional-arguments
@@ -379,14 +461,17 @@ class BinaryRiskClassifier:
             setattr(classifier.model, key, value)
 
         # tune the decision threshold
-        tuned_clf, threshold = self.tune_decision_threshold(
-            classifier.model, X_train, y_train
-        )
+        # NeuralNetworkClassifier is not compatible with TunedThresholdClassifierCV
+        if isinstance(classifier.model, NeuralNetworkClassifier):
+            classifier.fit(X_train, y_train)
+            threshold = 0.7
+        else:
+            tuned_clf, threshold = self.tune_decision_threshold(
+                classifier.model, X_train, y_train
+            )
+            classifier.model = tuned_clf
 
         Status.INFO(f"Decision Threshold: {threshold}")
-
-        # set the model
-        classifier.model = tuned_clf
 
         return classifier, threshold
 

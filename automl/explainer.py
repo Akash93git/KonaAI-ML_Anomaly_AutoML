@@ -515,7 +515,10 @@ class PredictionExplainer:
         - Logs the creation of the explainer and feature contributions.
         """
 
-        base_estimator = model.model.estimator_
+        if model.algo_type == AlgoType.NEURAL_NETWORK.value:
+            base_estimator = model.model
+        else:
+            base_estimator = model.model.estimator_
 
         features: List[FeatureImportance] = model.feature_importance
         feature_names = [feature.feature_name for feature in features]
@@ -555,6 +558,30 @@ class PredictionExplainer:
             )
             explainer = shap.KernelExplainer(base_estimator.predict, bg_data)
             shap_values = explainer.shap_values(data[feature_names])
+        elif model.algo_type == AlgoType.NEURAL_NETWORK.value:
+            
+            import torch
+            nn_clf = base_estimator
+            bg_size = min(100, len(training_data))
+            bg_scaled = nn_clf.scaler.transform(
+                training_data[feature_names].head(bg_size).values
+            )
+            background = torch.tensor(bg_scaled, dtype=torch.float32)
+            input_scaled = nn_clf.scaler.transform(data[feature_names].values)
+            input_tensor = torch.tensor(input_scaled, dtype=torch.float32)
+            nn_clf.model.eval()
+            explainer = shap.DeepExplainer(nn_clf.model, background)
+            shap_values_list = explainer.shap_values(input_tensor, check_additivity=False)
+            # shap_values_list may be [class_0_values, class_1_values] or a single array
+            # (when the model has a single sigmoid output). Use class 1 if available, else class 0.
+            if isinstance(shap_values_list, list) and len(shap_values_list) > 1:
+                shap_values = np.array(shap_values_list[1])
+            elif isinstance(shap_values_list, list):
+                shap_values = np.array(shap_values_list[0])
+            else:
+                shap_values = np.array(shap_values_list)
+            if shap_values.ndim == 1:
+                shap_values = shap_values[np.newaxis, :]
 
         if explainer is None:
             raise RuntimeError("Can not create explainer")
