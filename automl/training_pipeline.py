@@ -436,6 +436,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
         )
 
         # prepare input data
+        Status.INFO(f"X columns before pipeline: {X.columns.tolist()}")
         X = data_pipeline.fit_transform(X, y)
         # create parameters
         self.params = {

@@ -253,6 +253,12 @@ class ModelData:
         if _error := self._validate_y(concern_keys, no_concern_keys):
             return pd.DataFrame(), pd.Series(), _error
 
+        # normalize SPT_RowId keys to str so y.index, all_keys, and X.index are
+        # all the same type — AlertDetail may return VARCHAR while Analytics tables
+        # return INT, causing every index comparison to silently miss all records
+        concern_keys = concern_keys.astype(str)
+        no_concern_keys = no_concern_keys.astype(str)
+
         # create a y series with concern and no concern keys
         # with values 1 and 0 respectively for concern and no concern
         # with self.index as index
@@ -268,7 +274,8 @@ class ModelData:
         y: dd.Series = compute(y.rename(target))
 
         # get actual X — filtered to only rows matching the training SPT_RowIds
-        all_keys = concern_keys.values.tolist() + no_concern_keys.values.tolist()
+        # cast keys to str so they match the index type set from the analytics table
+        all_keys = [str(k) for k in concern_keys.values.tolist() + no_concern_keys.values.tolist()]
         X: dd.DataFrame = self.get_submodule_data(archived_alerts=True, spt_row_ids=all_keys)
         if X is None or len(X.index) == 0:
             return (
@@ -281,12 +288,15 @@ class ModelData:
 
         # update index
         self.__update_index(X)
-        # set index
+        # set index and normalize to str to match y.index type
         X = compute(X.set_index(self.index))
+        X = X.map_partitions(lambda df: df.set_axis(df.index.astype(str)))
 
         # check if any y keys are still missing from the feature table
-        x_index = set(X.index.compute().values.tolist())
-        y_index = y.index.compute().values.tolist()
+        # normalize both to str to avoid type mismatches between DB columns
+        # (e.g. App.AlertDetail.SPT_RowId is VARCHAR; Analytics.*.SPT_RowId is INT)
+        x_index = set(str(v) for v in X.index.compute().values.tolist())
+        y_index = [str(v) for v in y.index.compute().values.tolist()]
         if missing_indexes := [idx for idx in y_index if idx not in x_index]:
             Status.WARNING(
                 f"Missing {len(missing_indexes)} training record in submodule data. Removing missing records from training data",

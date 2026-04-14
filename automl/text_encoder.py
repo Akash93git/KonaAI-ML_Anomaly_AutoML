@@ -320,6 +320,7 @@ class TextEncoder(BaseEstimator, TransformerMixin):
                 )
 
             Status.INFO(f"Column to be text encoded: {col}")
+            Status.INFO(f"columns in X: {X.columns.tolist()}")
             text_series: dd.Series = (
                 X[col]
                 .astype(str)
