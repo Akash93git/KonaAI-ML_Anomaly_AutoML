@@ -103,7 +103,7 @@ class JWTSettingsForm:
                     color="primary",
                 )
 
-    def _file_upload(self, upload: UploadEventArguments, key_type: str):
+    async def _file_upload(self, upload: UploadEventArguments, key_type: str):
         """
         Handles the upload of a file for a specified key type.
         Args:
@@ -115,18 +115,18 @@ class JWTSettingsForm:
             Exception: If an error occurs during file upload, it is caught and handled internally.
         """
         try:
-            return self._handle_file_upload(upload, key_type)
+            return await self._handle_file_upload(upload, key_type)
         except Exception as e:
             Status.FAILED(f"Error uploading {key_type} key", error=e, traceback=False)
             ui.notify(f"Failed to upload {key_type} key: {e}", type="negative")
             return False
 
-    def _handle_file_upload(self, upload: UploadEventArguments, key_type: str):
-        if not upload or not upload.name:
+    async def _handle_file_upload(self, upload: UploadEventArguments, key_type: str):
+        if not upload or not upload.file or not upload.file.name:
             ui.notify(f"No file uploaded for {key_type} key.", type="warning")
             return False
 
-        filename = upload.name
+        filename = upload.file.name
         if not filename.lower().endswith(".pem"):
             ui.notify(
                 f"Invalid file type: {filename}. Please upload a .pem file.",
@@ -140,11 +140,9 @@ class JWTSettingsForm:
             Setup().global_constants.get("JWT", {}).get(f"{key_type}_KEY_FILE"),
         )
         Status.INFO(f"Uploading {key_type} Key to {file_path}")
+        content = await upload.file.read()
         with open(file_path, "wb") as file:
-            if hasattr(upload.content, "read"):
-                file.write(upload.content.read())
-            else:
-                file.write(upload.content)
+            file.write(content)
         ui.notify(
             f"{key_type.capitalize()} key '{filename}' uploaded and saved.",
             type="positive",
@@ -166,21 +164,23 @@ class JWTSettingsForm:
             self.widgets["AzureKeyVaultName"].set_visibility(True)
             self.widgets["CertificateName"].set_visibility(True)
         elif cert_type == "PemKeys":
+            async def _on_private_upload(e: UploadEventArguments) -> None:
+                self.pem_upload_status["private_uploaded"] = await self._file_upload(e, "PRIVATE")
+
+            async def _on_public_upload(e: UploadEventArguments) -> None:
+                self.pem_upload_status["public_uploaded"] = await self._file_upload(e, "PUBLIC")
+
             with self.upload_container:
                 ui.upload(
                     label="Upload Private Key (.pem)",
                     auto_upload=True,
-                    on_upload=lambda e: self.pem_upload_status.__setitem__(
-                        "private_uploaded", self._file_upload(e, "PRIVATE")
-                    ),
+                    on_upload=_on_private_upload,
                 ).classes("w-full").props("accept=.pem")
 
                 ui.upload(
                     label="Upload Public Key (.pem)",
                     auto_upload=True,
-                    on_upload=lambda e: self.pem_upload_status.__setitem__(
-                        "public_uploaded", self._file_upload(e, "PUBLIC")
-                    ),
+                    on_upload=_on_public_upload,
                 ).classes("w-full").props("accept=.pem")
         else:  # SecretKey
             self.widgets["SecretKey"].set_visibility(True)

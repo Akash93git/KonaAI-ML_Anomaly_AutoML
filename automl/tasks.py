@@ -95,12 +95,6 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             experiment_id=(
                 pipeline.experiment.experiment_id if pipeline.experiment else None
             ),
-            concern_questionnaire=[
-                q.model_dump() for q in submodule_obj.concern_questionnaire
-            ],
-            no_concern_questionnaire=[
-                q.model_dump() for q in submodule_obj.no_concern_questionnaire
-            ],
             start_time=start_time,
             end_time=datetime.now(timezone.utc),
         )
@@ -117,12 +111,6 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             module=submodule_obj.module,
             submodule=submodule_obj.submodule,
             instance_id=submodule_obj.instance_id,
-            concern_questionnaire=[
-                q.model_dump() for q in submodule_obj.concern_questionnaire
-            ],
-            no_concern_questionnaire=[
-                q.model_dump() for q in submodule_obj.no_concern_questionnaire
-            ],
             start_time=start_time,
             end_time=datetime.now(timezone.utc),
             traceback=True,
@@ -531,7 +519,6 @@ def automl_risk_scoring(module: str, submodule: str, instance_id: str) -> bool:
             Status.NOT_FOUND(
                 "Instance not found",
                 instance_id=instance_id,
-                alert_status=submodule_obj.alert_status,
             )
             return Status.NOT_FOUND("Instance not found").task_status()
         instance_db = instance.settings.projectdb
@@ -617,7 +604,6 @@ def is_prediction_updated(submodule_obj: Submodule) -> bool:
         Status.NOT_FOUND(
             "Instance not found",
             instance_id=submodule_obj.instance_id,
-            alert_status=submodule_obj.alert_status,
         )
         return False
 

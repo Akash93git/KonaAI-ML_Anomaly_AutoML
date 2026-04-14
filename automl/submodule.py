@@ -4,7 +4,6 @@ import json
 import os
 from typing import Any
 from typing import Dict
-from typing import List
 from typing import Optional
 from typing import Tuple
 
@@ -14,7 +13,6 @@ from intelligence_base.utils.submodule import Submodule as BaseSubmodule
 from pydantic import Field
 
 from automl.ml_params import MLParameters
-from automl.questionnaire import TemplateQuestion
 from automl.utils import config as automl_config
 
 
@@ -30,16 +28,6 @@ class AutoMLSubmodule(BaseSubmodule):
     """
 
     active_model: Optional[str] = Field(None)
-    alert_status: Optional[str] = Field(None)
-
-    concern_questionnaire: Optional[List[TemplateQuestion]] = Field(
-        default_factory=list
-    )
-    no_concern_questionnaire: Optional[List[TemplateQuestion]] = Field(
-        default_factory=list
-    )
-
-    template_id: Optional[int] = Field(None)
     ml_params: Optional[MLParameters] = Field(default_factory=MLParameters)
 
     def __init__(self, module: str, submodule: str, instance_id: str, **data: Any):
@@ -55,7 +43,7 @@ class AutoMLSubmodule(BaseSubmodule):
                 "AutoMLSubmodule.instance_id is None. Object is not properly initialized."
             )
 
-        file_name = automl_config.get("QUESTIONNAIRE", "FILE_NAME")
+        file_name = automl_config.get("DATA", "FILE_NAME")
         return os.path.join(Setup().db_path, self.instance_id, file_name)
 
     def load_configuration(self) -> None:
@@ -85,16 +73,6 @@ class AutoMLSubmodule(BaseSubmodule):
                 return
 
             self.active_model = config_dict.get("active_model", None)
-            self.alert_status = config_dict.get("alert_status", None)
-            self.concern_questionnaire = [
-                TemplateQuestion(**item)
-                for item in config_dict.get("concern_questionnaire", [])
-            ]
-            self.no_concern_questionnaire = [
-                TemplateQuestion(**item)
-                for item in config_dict.get("no_concern_questionnaire", [])
-            ]
-            self.template_id = config_dict.get("template_id", None)
             ml_params_dict = config_dict.get("ml_params", {})
             self.ml_params = MLParameters(**ml_params_dict)
 

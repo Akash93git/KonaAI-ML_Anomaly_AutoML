@@ -88,7 +88,7 @@ class LastPredictionDetails(BaseModel):
             instance = GlobalSettings.instance_by_id(self.sub_.instance_id)
             if not instance:
                 Status.NOT_FOUND(
-                    "Instance not found", self.sub_, alert_status=self.sub_.alert_status
+                    "Instance not found", self.sub_
                 )
                 return
             instance_db = instance.settings.projectdb
@@ -289,7 +289,6 @@ class PredictionPipeline(BaseEstimator, TransformerMixin):
             Status.NOT_FOUND(
                 "Instance not found",
                 self.submodule_obj,
-                alert_status=self.submodule_obj.alert_status,
             )
             return False
         instance_db = instance.settings.projectdb

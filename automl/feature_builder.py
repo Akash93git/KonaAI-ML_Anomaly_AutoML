@@ -183,7 +183,10 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
             default_index = config.get("DATA", "INDEX")
             actual_index = validate_column(default_index, X)
             if not actual_index:
-                raise ValueError(f"Index column {default_index} not found in X")
+                if X.index.name == default_index:
+                    actual_index = default_index
+                else:
+                    raise ValueError(f"Index column {default_index} not found in X")
 
             if actual_index != X.index.name:
                 X = X.set_index(actual_index)
