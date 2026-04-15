@@ -133,7 +133,6 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         """
 
         # when only label encoder is present
-        print(f"################# X columns before transform: {X.columns.tolist()}")
         if isinstance(self.encoders, Dict):
             # This is for backward compatability, since we had label encoders in previous versions
             X = self._label_transform(X)
@@ -195,8 +194,6 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
             ]:
                 X = compute(X.drop(unknown_columns, axis=1))
             actual_index = validate_column(default_index, X)
-            Status.INFO(f"  ######## FeatureBuilder.transform: actual_index={actual_index}, X.index.name={X.index.name}")
-            Status.INFO(f"  ########## default_index: {default_index}")
             if not actual_index:
                 if X.index.name == default_index:
                     actual_index = default_index

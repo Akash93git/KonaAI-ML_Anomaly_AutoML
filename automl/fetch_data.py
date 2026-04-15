@@ -290,7 +290,15 @@ class ModelData:
         self.__update_index(X)
         # set index and normalize to str to match y.index type
         X = compute(X.set_index(self.index))
-        X = X.map_partitions(lambda df: df.set_axis(df.index.astype(str)))
+        # Normalize index name to config case (DB may return lowercase e.g. 'spt_rowid'
+        # while config and all downstream checks expect 'SPT_RowId').
+        # Also cast values to str for consistent y-index alignment.
+        config_index = config.get("DATA", "INDEX")
+        X = X.map_partitions(
+            lambda df, idx_name=config_index: df.set_axis(
+                df.index.astype(str).rename(idx_name)
+            )
+        )
 
         # check if any y keys are still missing from the feature table
         # normalize both to str to avoid type mismatches between DB columns
