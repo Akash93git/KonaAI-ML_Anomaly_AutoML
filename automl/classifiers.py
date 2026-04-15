@@ -414,12 +414,26 @@ class BinaryRiskClassifier:
         # Originally tried with f1 score, but it decision threshold were very low
         _scorer = make_scorer(precision_score, pos_label=1, zero_division=np.nan)
 
-        # Wrap the classifier with TunedThresholdClassifierCV to optimize the threshold for precision
-        tuned_clf = TunedThresholdClassifierCV(model, scoring=_scorer).fit(
-            X_train, y_train
-        )
+        # TunedThresholdClassifierCV defaults to cv=5 (StratifiedKFold).
+        # Cap cv to the minority class count in the training set so it doesn't
+        # raise "n_splits cannot be greater than number of members in each class"
+        # when the dataset is small.
+        min_class_count = int(pd.Series(y_train).value_counts().min())
+        cv = max(2, min(5, min_class_count))
 
-        return tuned_clf, round(tuned_clf.best_threshold_, 3)
+        # Wrap the classifier with TunedThresholdClassifierCV to optimize the threshold for precision
+        try:
+            tuned_clf = TunedThresholdClassifierCV(model, scoring=_scorer, cv=cv).fit(
+                X_train, y_train
+            )
+            return tuned_clf, round(tuned_clf.best_threshold_, 3)
+        except ValueError as e:
+            # Happens when the model makes constant predictions (e.g. tiny datasets).
+            # Fall back to the plain model with a default threshold of 0.5.
+            Status.WARNING(
+                f"Threshold tuning skipped — using default threshold 0.5. Reason: {e}"
+            )
+            return model, 0.5
 
     def calculate_metrics(self, y_pred: dd.Series, y_test: dd.Series) -> ModelMetrics:
         """This function calculates the metrics"""
@@ -613,6 +627,26 @@ class BinaryRiskClassifier:
             - Any errors during training are logged, and failed classifiers are skipped.
             - Only successfully trained models (not None) are included in the returned list.
         """
+
+        # Fail fast if either class has too few samples to train meaningfully.
+        y_computed = y.compute()
+        concern_count = int((y_computed == 1).sum())
+        no_concern_count = int((y_computed == 0).sum())
+        min_samples_required = 2  # need at least 1 train + 1 test per class
+        if concern_count < min_samples_required or no_concern_count < min_samples_required:
+            Status.FAILED(
+                f"Insufficient training data: concern={concern_count}, "
+                f"no_concern={no_concern_count}. "
+                f"Each class needs at least {min_samples_required} samples.",
+                submodule=self.submodule,
+            )
+            return []
+
+        Status.INFO(
+            "Training data class distribution",
+            concern=concern_count,
+            no_concern=no_concern_count,
+        )
 
         models = []
         for classifier in tqdm(

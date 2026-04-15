@@ -50,6 +50,16 @@ def split_train_test(  # pylint: disable=too-many-positional-arguments
         Status.INFO("Synthetic data generation is enabled")
         X, y = generate_synthetic_data(X, y)
 
+    # Cap n_splits to the smallest class count so StratifiedShuffleSplit doesn't
+    # raise "n_splits cannot be greater than the number of members in each class".
+    min_class_count = int(pd.Series(y).value_counts().min())
+    if n_splits > min_class_count:
+        Status.WARNING(
+            f"n_splits={n_splits} exceeds minority class size={min_class_count}. "
+            f"Reducing n_splits to {min_class_count}.",
+        )
+        n_splits = max(1, min_class_count)
+
     Status.INFO(
         "Splitting the data into train and test sets",
         test_size=f"{test_size}%",
