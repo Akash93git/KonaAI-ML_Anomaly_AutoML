@@ -92,7 +92,9 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         # if there are any, encode them
         category_columns = self.preprocessor.categorical_columns
         category_columns = (
-            category_columns + de.derived_categories + ne.derived_categories
+            category_columns
+            + (de.derived_categories if de is not None else [])
+            + (ne.derived_categories if ne is not None else [])
         )
 
         # encode the category columns
@@ -150,6 +152,17 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
                 X = compute(X.drop(unknown_columns, axis=1))
         # when both encoders are present
         elif isinstance(self.encoders, CustomFeatureEncoder):
+            default_index = config.get("DATA", "INDEX")
+
+            # Move the named index to a plain column before any encoder runs.
+            # intelligence_base.compute() calls inside each encoder (OHE alone
+            # makes hundreds of calls across 76 columns × N categories) may drop
+            # or rename the pandas named index when writing to parquet.  As a
+            # plain column it survives every compute() call, and the existing
+            # validate_column + set_index block below restores it as the index.
+            if X.index.name == default_index:
+                X = X.reset_index()
+
             # encode the numeric columns
             if self.encoders.numeric_encoder is not None:
                 X = self.encoders.numeric_encoder.transform(X)
@@ -180,10 +193,12 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
                 if self.preprocessor.unknown_category in col
             ]:
                 X = compute(X.drop(unknown_columns, axis=1))
-            default_index = config.get("DATA", "INDEX")
             actual_index = validate_column(default_index, X)
             if not actual_index:
-                raise ValueError(f"Index column {default_index} not found in X")
+                if X.index.name == default_index:
+                    actual_index = default_index
+                else:
+                    raise ValueError(f"Index column {default_index} not found in X")
 
             if actual_index != X.index.name:
                 X = X.set_index(actual_index)

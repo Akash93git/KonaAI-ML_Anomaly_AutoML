@@ -203,6 +203,7 @@ class ModelTracker(BaseModel):
 
         # save model meta
         meta_path: Path = self.get_model_meta_file_path(experiment.name, model.name)
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
         with open(meta_path, "w", encoding="utf-8") as f:
             f.write(model.model_dump_json(indent=2))
 

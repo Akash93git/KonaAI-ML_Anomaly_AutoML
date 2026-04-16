@@ -782,12 +782,18 @@ class PreProcess(BaseEstimator, TransformerMixin):
         - Reducing `X` to only the required columns.
         - Replacing empty strings in the data with NaN values.
         - Computing a summary of missing values.
+
+        Note: IB compute() calls may lose the Dask named index; we save and restore it.
         - Dropping rows with missing values, excluding specified test patterns.
         - Imputing missing values for categorical columns with a constant value and handling rare labels.
         - Imputing missing values for numeric columns with zero.
         Returns:
             The transformed data after all preprocessing steps.
         """
+        # Save index name before any IB compute() call — IB compute parquet
+        # round-trip may drop the named index and return a plain RangeIndex.
+        saved_index_name = X.index.name
+
         Status.INFO(
             "Preprocessing data for submodule",
             self.submodule,
@@ -868,4 +874,11 @@ class PreProcess(BaseEstimator, TransformerMixin):
             )
             X = self.datetime_imputation(X, cols=self.datetime_columns)
 
-        return compute(X)
+        result = compute(X)
+        # IB compute() round-trips through parquet and may lose the named index.
+        # Restore the original index name so FeatureBuilder can find it.
+        if result.index.name is None and saved_index_name:
+            result = result.map_partitions(
+                lambda df, n=saved_index_name: df.rename_axis(n)
+            )
+        return result

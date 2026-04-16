@@ -676,9 +676,11 @@ class PredictionExplainer:
         )
         # categorical columns
         encoders: CustomFeatureEncoder = model.encoders
-        categorical_columns = {
-            col.lower() for col in encoders.onehot_encoder.get_feature_names_out()
-        }
+        categorical_columns = (
+            {col.lower() for col in encoders.onehot_encoder.get_feature_names_out()}
+            if encoders.onehot_encoder is not None
+            else set()
+        )
         # assign boolean value for categorical columns
         features_explaination["Value"] = features_explaination[
             ["Feature", "Value"]
@@ -693,13 +695,14 @@ class PredictionExplainer:
 
         # update actual value for amount column
         numeric_encoder = encoders.numeric_encoder
-        features_explaination["Value"] = features_explaination[
-            ["Feature", "Value"]
-        ].apply(
-            lambda x: numeric_encoder.get_polynomial_value(amount, x["Feature"])
-            or x["Value"],
-            axis=1,
-        )
+        if numeric_encoder is not None:
+            features_explaination["Value"] = features_explaination[
+                ["Feature", "Value"]
+            ].apply(
+                lambda x: numeric_encoder.get_polynomial_value(amount, x["Feature"])
+                or x["Value"],
+                axis=1,
+            )
 
         return features_explaination
 
@@ -763,7 +766,10 @@ class PredictionExplainer:
                     return None, None
 
                 amount_data = dff.compute()
-                amount_value = float(amount_data[amount_column].iloc[0])
+                raw_value = amount_data[amount_column].iloc[0]
+                if raw_value is None:
+                    return None, None
+                amount_value = float(raw_value)
 
                 return amount_column, amount_value
 

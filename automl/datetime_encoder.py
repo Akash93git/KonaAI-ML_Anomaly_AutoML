@@ -76,7 +76,11 @@ class DateTimeEncoder(BaseEstimator, TransformerMixin):
         day_feature = self._create_suffix_feature_name(column, self.day_suffix)
         X[day_feature] = X[column].dt.day
 
-        return compute(X)  # Compute the result before returning X
+        # Materialize using native Dask .compute() (not intelligence_base compute) so that:
+        # 1. the graph stays shallow (prevents recursion-depth errors across 11 columns)
+        # 2. no intermediate temp parquet files are created or cleaned up
+        result = X.compute()
+        return dd.from_pandas(result, npartitions=1)
 
     def fit(
         self,
@@ -148,4 +152,10 @@ class DateTimeEncoder(BaseEstimator, TransformerMixin):
         for column_name in self.columns:
             X = X.drop(column_name, axis=1)
 
-        return compute(X)
+        result = compute(X)
+        if result is None:
+            raise RuntimeError(
+                "DateTimeEncoder.transform: compute() returned None. "
+                "This usually means a temp parquet file in konaai_temp is missing or corrupt."
+            )
+        return result

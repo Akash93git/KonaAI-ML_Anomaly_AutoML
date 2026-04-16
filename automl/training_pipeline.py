@@ -195,7 +195,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
             feature_type = "Test Pattern"
 
         # Step 2: Check if feature name is from numeric encoder
-        elif any(
+        elif encoder.numeric_encoder is not None and any(
             en_ft_name.lower() in feature_name.lower()
             for en_ft_name in encoder.numeric_encoder.get_feature_names_out()
         ):
@@ -235,7 +235,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
                         break
 
         # Step 4: check if feature name is from text encoder
-        elif any(
+        elif encoder.text_encoder is not None and any(
             text_ft_name.lower() in feature_name.lower()
             for text_ft_name in encoder.text_encoder.get_feature_names_out()
         ):
@@ -247,7 +247,7 @@ class TrainingPipeline(BaseEstimator, TransformerMixin):
             feature_type = "Text"
 
         # Step 5: Check if feature name is from one hot encoding
-        elif any(
+        elif encoder.onehot_encoder is not None and any(
             ohe_ft_name.lower() in feature_name.lower()
             for ohe_ft_name in encoder.onehot_encoder.get_feature_names_out()
         ):

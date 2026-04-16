@@ -170,7 +170,11 @@ class CustomFeaturesTransformer(BaseEstimator, TransformerMixin):
             Status.WARNING(
                 f"No feature builders available for module '{self.module}' and submodule '{self.submodule}'. Returning original DataFrame."
             )
-            return X
+            # reset_index(drop=False) above moved self._index from the index to a plain
+            # column. Restore it before returning so downstream steps (PreProcess pattern
+            # filter, FeatureBuilder) can find the row identifier.
+            X = X.set_index(self._index)
+            return compute(X)
 
         # make sure index column is set as index for X for consistent joining
         index_copy_col = "_index_copy_"

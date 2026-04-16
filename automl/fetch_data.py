@@ -1,6 +1,5 @@
 # # Copyright (C) KonaAI - All Rights Reserved
 """This module is used to get training data from the database"""
-from typing import List
 from typing import Optional
 from typing import Tuple
 from typing import Union
@@ -13,7 +12,6 @@ from intelligence_base.utils.status import Status
 from pydantic import BaseModel
 from pydantic import Field
 
-from automl.questionnaire import TemplateQuestion
 from automl.submodule import Submodule
 from automl.utils import config
 
@@ -47,13 +45,11 @@ class ModelData:
             min_data_for_class = int(config.get("DATA", "MIN_DATA_FOR_CLASS"))
 
             # check if concern keys are empty
-            total_concern_records = (
-                len(concern_keys.index) if concern_keys is not None else 0
-            )
+            total_concern_records = len(concern_keys) if concern_keys is not None else 0
 
             # Check if no concern keys are empty
             total_no_concern_records = (
-                len(no_concern_keys.index) if no_concern_keys is not None else 0
+                len(no_concern_keys) if no_concern_keys is not None else 0
             )
 
             total_records = total_concern_records + total_no_concern_records
@@ -81,21 +77,19 @@ class ModelData:
         except BaseException as _e:
             return Status.FAILED(
                 f"Validation Error: {str(_e)}",
-                alert_status=self.submodule_obj.alert_status,
             )
         return None
 
     def _get_concern_no_concern_keys(self) -> Tuple[pd.Series, pd.Series]:
         """
-        Retrieves concern and no concern keys from the questionnaire data.
+        Retrieves concern and no concern SPT_RowId keys from the alert data.
 
         Returns:
             Tuple[pd.Series, pd.Series]: A tuple containing two pandas Series:
                 - The first Series contains the concern keys.
                 - The second Series contains the no concern keys.
         """
-        # get all questionnaire data
-        concern_keys, no_concern_keys = self.get_filtered_questionnaire_data()
+        concern_keys, no_concern_keys = self._get_alert_spt_keys()
         # identify all no concern keys that also exist in concern keys
         common_keys = concern_keys[concern_keys.isin(no_concern_keys)]
         if len(common_keys) > 0:
@@ -104,6 +98,49 @@ class ModelData:
                 self.submodule_obj,
             )
             no_concern_keys = no_concern_keys[~no_concern_keys.isin(common_keys)]
+        return concern_keys, no_concern_keys
+
+    def _get_alert_spt_keys(self) -> Tuple[pd.Series, pd.Series]:
+        """
+        Fetches SPT_RowId keys split by MLResponseStatus (concern vs no concern)
+        for the current module and submodule.
+
+        Returns:
+            Tuple[pd.Series, pd.Series]: concern keys, no concern keys.
+        """
+        Status.INFO("Downloading alert training data", self.submodule_obj)
+
+        instance = GlobalSettings.instance_by_id(self.submodule_obj.instance_id)
+        if not instance:
+            Status.FAILED(
+                "Instance not found",
+                self.submodule_obj,
+            )
+            return pd.Series(dtype=object), pd.Series(dtype=object)
+        instance_db = instance.settings.projectdb
+       
+        query = config.get("TRAINING_DATA", "QUERY").format(
+            module=self.submodule_obj.module,
+            submodule=self.submodule_obj.submodule,
+        )
+        ddf = instance_db.download_table_or_query(query=query, demo=False)
+        if ddf is None or len(ddf.index) == 0:
+            Status.FAILED(
+                f"No alert training data found for module '{self.submodule_obj.module}' / submodule '{self.submodule_obj.submodule}'",
+                self.submodule_obj,
+            )
+            return pd.Series(dtype=object), pd.Series(dtype=object)
+
+        df = ddf.compute()
+
+        spt_col = config.get("TRAINING_DATA", "SPT_ROW_ID_COLUMN")
+        status_col = config.get("TRAINING_DATA", "ML_RESPONSE_STATUS_COLUMN")
+        concern_status = config.get("TRAINING_DATA", "CONCERN_STATUS")
+        no_concern_status = config.get("TRAINING_DATA", "NO_CONCERN_STATUS")
+
+        concern_keys = df[df[status_col] == concern_status][spt_col].drop_duplicates()
+        no_concern_keys = df[df[status_col] == no_concern_status][spt_col].drop_duplicates()
+
         return concern_keys, no_concern_keys
 
     class TrainingDataValidationResult(BaseModel):
@@ -216,6 +253,12 @@ class ModelData:
         if _error := self._validate_y(concern_keys, no_concern_keys):
             return pd.DataFrame(), pd.Series(), _error
 
+        # normalize SPT_RowId keys to str so y.index, all_keys, and X.index are
+        # all the same type — AlertDetail may return VARCHAR while Analytics tables
+        # return INT, causing every index comparison to silently miss all records
+        concern_keys = concern_keys.astype(str)
+        no_concern_keys = no_concern_keys.astype(str)
+
         # create a y series with concern and no concern keys
         # with values 1 and 0 respectively for concern and no concern
         # with self.index as index
@@ -230,44 +273,50 @@ class ModelData:
         target = config.get("TARGET", "TARGET_COLUMN")
         y: dd.Series = compute(y.rename(target))
 
-        # get actual X
-        X: dd.DataFrame = self.get_submodule_data(archived_alerts=True)
+        # get actual X — filtered to only rows matching the training SPT_RowIds
+        # cast keys to str so they match the index type set from the analytics table
+        all_keys = [str(k) for k in concern_keys.values.tolist() + no_concern_keys.values.tolist()]
+        X: dd.DataFrame = self.get_submodule_data(archived_alerts=True, spt_row_ids=all_keys)
         if X is None or len(X.index) == 0:
             return (
                 pd.DataFrame(),
                 pd.Series(),
-                Status.FAILED("No submodule data found", self.submodule_obj),
+                Status.FAILED("No submodule data found for the training SPT_RowIds", self.submodule_obj),
             )
         # drop duplicates
         X = compute(X.drop_duplicates(subset=self.index))
 
         # update index
         self.__update_index(X)
-        # set index
+        # set index and normalize to str to match y.index type
         X = compute(X.set_index(self.index))
-
-        # check if all y indexes are present in X
-        # Check if y indexes are present in the DataFrame index
-        y_index = y.index.compute().values.tolist()
-        present_indexes = []
-        for i in range(X.npartitions):
-            partition = X.index.get_partition(i).compute()
-            present_indexes.extend(
-                [index for index in y_index if index in partition.values.tolist()]
+        # Normalize index name to config case (DB may return lowercase e.g. 'spt_rowid'
+        # while config and all downstream checks expect 'SPT_RowId').
+        # Also cast values to str for consistent y-index alignment.
+        config_index = config.get("DATA", "INDEX")
+        X = X.map_partitions(
+            lambda df, idx_name=config_index: df.set_axis(
+                df.index.astype(str).rename(idx_name)
             )
-        if missing_indexes := [
-            index for index in y_index if index not in present_indexes
-        ]:
+        )
+
+        # check if any y keys are still missing from the feature table
+        # normalize both to str to avoid type mismatches between DB columns
+        # (e.g. App.AlertDetail.SPT_RowId is VARCHAR; Analytics.*.SPT_RowId is INT)
+        x_index = set(str(v) for v in X.index.compute().values.tolist())
+        y_index = [str(v) for v in y.index.compute().values.tolist()]
+        if missing_indexes := [idx for idx in y_index if idx not in x_index]:
             Status.WARNING(
                 f"Missing {len(missing_indexes)} training record in submodule data. Removing missing records from training data",
                 self.submodule_obj,
             )
-            # remove missing indexes from y
             y = y.map_partitions(
                 lambda s: s[~s.index.isin(missing_indexes)], meta=y._meta
             )
-            # validate y
-            if _error := self._validate_y(concern_keys, no_concern_keys):
+            # re-validate using the actual remaining filtered counts
+            filtered_concern_keys = y[y == 1].index.compute()
+            filtered_no_concern_keys = y[y == 0].index.compute()
+            if _error := self._validate_y(filtered_concern_keys, filtered_no_concern_keys):
                 return pd.DataFrame(), pd.Series(), _error
 
         Status.INFO(
@@ -298,7 +347,6 @@ class ModelData:
             Status.NOT_FOUND(
                 "Instance not found",
                 self.submodule_obj,
-                alert_status=self.submodule_obj.alert_status,
             )
             return None
         instance_db = instance.settings.projectdb
@@ -310,7 +358,7 @@ class ModelData:
 
         return dff.drop_duplicates()
 
-    def get_submodule_data(self, archived_alerts: bool = False) -> dd.DataFrame:
+    def get_submodule_data(self, archived_alerts: bool = False, spt_row_ids: list = None) -> dd.DataFrame:
         """
         Downloads submodule data from the UDM table and optionally merges it with archived alerts data.
 
@@ -345,11 +393,15 @@ class ModelData:
                 Status.NOT_FOUND(
                     "Instance not found",
                     self.submodule_obj,
-                    alert_status=self.submodule_obj.alert_status,
                 )
                 return None
             instance_db = instance.settings.projectdb
-            dff = instance_db.download_table_or_query(table_name=udm_table_name)
+            if spt_row_ids:
+                keys_str = ", ".join(f"'{k}'" for k in spt_row_ids)
+                filtered_query = f"SELECT * FROM {udm_table_name} WHERE {self.index} IN ({keys_str})"
+                dff = instance_db.download_table_or_query(query=filtered_query)
+            else:
+                dff = instance_db.download_table_or_query(table_name=udm_table_name)
             if dff is None or len(dff) == 0:
                 raise ValueError(f"No data found in {udm_table_name} Table")
             submodule_data = dff.drop_duplicates()
@@ -382,98 +434,3 @@ class ModelData:
             return None
         return submodule_data
 
-    def get_filtered_questionnaire_data(self) -> Tuple[pd.Series, pd.Series]:
-        """
-        Retrieves and filters questionnaire data based on user input and returns
-        the filtered data for concern and non-concern questions.
-
-        Returns:
-            Tuple[pd.Series, pd.Series]: A tuple containing two pandas Series:
-                - The first Series contains the filtered data for concern questions.
-                - The second Series contains the filtered data for non-concern questions.
-
-        Raises:
-            Status.FAILED: If no questionnaire data is found or if the filtered data is empty.
-        """
-        # get all questionnaire data
-        all_questionnaire_data = self.__get_all_questionnaire_data()
-        if all_questionnaire_data is None or len(all_questionnaire_data.index) == 0:
-            Status.FAILED("No questionnaire data found", self.submodule_obj)
-            return pd.Series(), pd.Series()
-
-        # filter based on user input
-        filter_cond = {
-            "Module": self.submodule_obj.module,
-            "SubModule": self.submodule_obj.submodule,
-            "StatusDescription": self.submodule_obj.alert_status,
-        }
-        for key, value in filter_cond.items():
-            all_questionnaire_data = all_questionnaire_data.loc[
-                all_questionnaire_data[key] == value
-            ]
-
-        if len(all_questionnaire_data.index) == 0:
-            Status.FAILED(
-                "No questionnaire data found",
-                self.submodule_obj,
-                alert_status=self.submodule_obj.alert_status,
-            )
-            return pd.Series(), pd.Series()
-
-        # get concern and non concern keys
-        concern_question_data = self.__filter_by_responses(
-            all_questionnaire_data, self.submodule_obj.concern_questionnaire
-        )
-        no_concern_question_data = self.__filter_by_responses(
-            all_questionnaire_data, self.submodule_obj.no_concern_questionnaire
-        )
-
-        return (
-            concern_question_data[self.index].drop_duplicates(),
-            no_concern_question_data[self.index].drop_duplicates(),
-        )
-
-    def __get_all_questionnaire_data(self) -> Optional[pd.DataFrame]:
-        """This function is used to get questionnaire data from database"""
-        Status.INFO("Downloading all questionnaire data", self.submodule_obj)
-
-        instance = GlobalSettings.instance_by_id(self.submodule_obj.instance_id)
-        if not instance:
-            Status.FAILED(
-                "Instance not found",
-                self.submodule_obj,
-                alert_status=self.submodule_obj.alert_status,
-            )
-            return None
-        instance_db = instance.settings.projectdb
-
-        # Getting Table names
-        query = config.get("QUESTIONNAIRE", "QUERY")
-        ddf = instance_db.download_table_or_query(query=query, demo=False)
-        if ddf is None or len(ddf.index) == 0:
-            Status.FAILED(
-                "No questionnaire data found",
-                self.submodule_obj,
-                alert_status=self.submodule_obj.alert_status,
-            )
-            return None
-        return ddf.compute()
-
-    def __filter_by_responses(
-        self,
-        all_questionnaire_data: pd.DataFrame,
-        questionnaire: List[TemplateQuestion],
-    ):
-        """This function is used to filter questionnaire data based on user input"""
-        training_data = pd.DataFrame(columns=all_questionnaire_data.columns)
-        questionnaire_text = config.get("QUESTIONNAIRE", "QUESTIONNAIRE_TEXT_COLUMN")
-        response_text = config.get("QUESTIONNAIRE", "RESPONSE_TEXT_COLUMN")
-
-        for q in questionnaire:
-            question_data = all_questionnaire_data.loc[
-                (all_questionnaire_data[questionnaire_text] == q.question)
-                & (all_questionnaire_data[response_text].isin(q.options))
-            ]
-            training_data = pd.concat([training_data, question_data])
-
-        return training_data
