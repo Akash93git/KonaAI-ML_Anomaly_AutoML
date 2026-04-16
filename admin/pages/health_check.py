@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from typing import Optional
 
 from intelligence_base.butler.celery_broker import get_broker_url
-from intelligence_base.utils.auth import generate_token
 from intelligence_base.utils.database_config import SQLDatabaseManager
 from intelligence_base.utils.global_config import GlobalSettings
 from intelligence_base.utils.notification import EmailNotification
@@ -17,6 +16,8 @@ from nicegui import ui
 from admin import theme
 from admin.components.clipboard import copy_to_clipboard
 from admin.components.spinners import create_loader
+from auth.api import _generate_jwt
+from auth.api import _load_jwt_config
 
 
 @contextmanager
@@ -191,79 +192,47 @@ def validate_db_connection(_db: str, instance_id=None):
 
 async def _gen_token(button: ui.button, result_container: ui.column):
     """
-    Asynchronously generates an authentication token and updates the UI with the result.
-    Args:
-        button (ui.button): The button that triggers token generation, which will be disabled during the process.
-        result_container (ui.column): The UI container where the token or error message will be displayed.
-    Raises:
-        RuntimeError: If token generation fails or returns an empty value.
-    Side Effects:
-        - Disables the button while generating the token.
-        - Clears and updates the result container with the generated token or an error message.
-        - Enables copying the generated token to the clipboard.
+    Generates a JWT for the currently logged-in session user and displays it.
     """
+
     with disable(button):
         result_container.clear()
         try:
-            # Generate the token
-            instance = GlobalSettings.instance_by_id(
-                GlobalSettings().active_instance_id
-            )
-            token: Optional[str] = await run.io_bound(
-                lambda: generate_token(instance.ClientUID, instance.ProjectUID)
-            )
+            token: Optional[str] = await run.io_bound(_generate_jwt)
             await asyncio.sleep(0.5)
 
-            if token is None or not token:
+            if not token:
                 raise RuntimeError("Token generation failed")
 
-            # Convert to string only if token is not None
-            token = str(token).replace("Bearer ", "")
-
             with result_container:
-                # enable copying the token
                 copy_to_clipboard(token)
 
-        except Exception:
-            ui.label("Token generation failed. Check configuration settings.").classes(
-                "text-red-500"
-            )
+        except Exception as e:
+            with result_container:
+                ui.label(f"Token generation failed: {e}").classes("text-red-500")
 
 
 def _token_check():
     """
-    Displays JWT token information and provides a button to generate a new token.
-
-    This function creates a UI grid with three columns showing the Audience, Issuer,
-    and Certificate Type of the JWT from global settings. It also adds a button to
-    trigger token generation and a label to display the result.
+    Displays Audience and Issuer from auth config and provides a button to generate a JWT token.
     """
 
-    jwt = GlobalSettings.instance_by_id(
-        GlobalSettings().active_instance_id
-    ).settings.jwt
-    if not jwt:
-        ui.label("JWT settings not found in instance configuration.").classes(
-            "text-red-500"
-        )
-        return
+    config = _load_jwt_config()
 
-    with ui.grid(columns=3).classes("w-full gap-1 items-start"):
+    with ui.grid(columns=2).classes("w-full gap-1 items-start"):
         for label, value in [
-            ("Audience", jwt.Audience),
-            ("Issuer", jwt.Issuer),
-            ("Certificate Type", jwt.CertificateType),
+            ("Audience", config.get("audience")),
+            ("Issuer", config.get("issuer")),
         ]:
             with ui.column().classes("gap-1"):
                 ui.label(label).classes("text-sm text-gray-500")
                 ui.label(value).classes("text-base font-semibold")
+
     token_btn = ui.button("Generate Token")
     token_container = ui.column().classes("w-full")
     token_btn.on(
         "click",
-        lambda: _gen_token(
-            token_btn, token_container
-        ),  # pylint:disable=unnecessary-lambda
+        lambda: _gen_token(token_btn, token_container),
     )
 
 

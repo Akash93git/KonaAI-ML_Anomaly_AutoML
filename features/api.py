@@ -7,7 +7,7 @@ from fastapi import Body
 from fastapi import Depends
 from fastapi import Header
 from fastapi import HTTPException
-from intelligence_base.butler.api_setup import validate_token
+from auth.validator import validate_token
 from intelligence_base.tools.common_tools import is_uuid4
 from intelligence_base.utils.api_response import APIResponse
 from intelligence_base.utils.global_config import GlobalSettings

@@ -1,0 +1,8 @@
+users:
+  - username: konaai
+    # Password: mluser
+    password_hash: "$2b$12$x31ri7XjQyHlsiN7a5hoCu07JMTsTXf3IaAgPeBHAqWySpc3ukekK"
+
+  - username: admin
+    # Password: admin@123
+    password_hash: "$2b$12$t2gNCli86.Ad7hgi2jytce0zYBeTPYZOtx9Aq8FyVa9Gab54MfY.C"
