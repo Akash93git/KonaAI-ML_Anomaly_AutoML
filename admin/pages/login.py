@@ -54,8 +54,9 @@ def login():
                     once=True,
                 )
 
-                # save logged in status
+                # save logged in status and username for session use
                 app.storage.user["authenticated"] = True
+                app.storage.user["username"] = username
 
             else:
                 ui.notify("Incorrect username or password", type="negative")

@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import Header
 from fastapi.security import HTTPBearer
-from intelligence_base.butler.api_setup import validate_token
+from auth.validator import validate_token
 from intelligence_base.utils.api_response import APIResponse
 from intelligence_base.utils.global_config import GlobalSettings
 from intelligence_base.utils.status import Status

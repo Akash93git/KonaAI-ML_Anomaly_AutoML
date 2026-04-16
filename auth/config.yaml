@@ -1,0 +1,8 @@
+jwt:
+  # Secret key used to sign and verify JWT tokens (HS256)
+  # IMPORTANT: Change this to a strong random secret before production deployment
+  secret_key: "admin-secret-key"
+  algorithm: "HS256"
+  expiry_minutes: 480  # 8 hours
+  audience: "Spectrum"
+  issuer: "Spectrum"
