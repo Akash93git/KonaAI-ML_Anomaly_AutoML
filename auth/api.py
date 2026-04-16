@@ -47,7 +47,7 @@ def create_token(username: str, password: str) -> Optional[str]:
 
 
 def _generate_jwt() -> str:
-    """Sign and return a JWT with aud and iss claims."""
+    """Sign and return a short-lived access JWT (type=access)."""
     config = _load_jwt_config()
     expiry_seconds = config["expiry_minutes"] * 60
     payload = {
@@ -55,6 +55,25 @@ def _generate_jwt() -> str:
         "aud": config["audience"],
         "iat": int(time.time()),
         "exp": int(time.time()) + expiry_seconds,
+        "type": "access",
+    }
+    return jwt.encode(
+        claims=payload,
+        key=config["secret_key"],
+        algorithm=config["algorithm"],
+    )
+
+
+def _generate_refresh_jwt() -> str:
+    """Sign and return a long-lived refresh JWT (type=refresh, 7 days)."""
+    config = _load_jwt_config()
+    expiry_seconds = config["refresh_expiry_minutes"] * 60
+    payload = {
+        "iss": config["issuer"],
+        "aud": config["audience"],
+        "iat": int(time.time()),
+        "exp": int(time.time()) + expiry_seconds,
+        "type": "refresh",
     }
     return jwt.encode(
         claims=payload,
@@ -80,21 +99,24 @@ class TokenRequest(BaseModel):
 
 class TokenResponse(APIResponse):
     access_token: Optional[str] = None
+    refresh_token: Optional[str] = None
     token_type: Optional[str] = None
     expires_in: Optional[int] = None
+    refresh_expires_in: Optional[int] = None
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 @auth_router.post("/get_token", response_model=TokenResponse)
 async def get_token(body: TokenRequest):
     """
-    Authenticate with username and password and receive a JWT token.
+    Authenticate with username and password.
 
-    Body:
-        username: The user's username.
-        password: The user's password.
-
-    Returns:
-        TokenResponse: JWT access token valid for 30 minutes.
+    Returns both an access token (30 min) and a refresh token (7 days).
+    Use the access token on all API calls. When it expires, call /refresh_token
+    with the refresh token to get a new access token without re-login.
     """
     access_token = create_token(body.username, body.password)
     if not access_token:
@@ -109,6 +131,54 @@ async def get_token(body: TokenRequest):
     return TokenResponse().assign_status(
         s,
         access_token=access_token,
+        refresh_token=_generate_refresh_jwt(),
         token_type="Bearer",
         expires_in=config["expiry_minutes"] * 60,
+        refresh_expires_in=config["refresh_expiry_minutes"] * 60,
+    )
+
+
+@auth_router.post("/refresh_token", response_model=TokenResponse)
+async def refresh_token(body: RefreshRequest):
+    """
+    Exchange a valid refresh token for a new access token.
+
+    Call this when the access token has expired (403 on API calls).
+    Returns a new access token (30 min). The same refresh token is returned
+    and remains valid until its 7-day expiry.
+
+    Body:
+        refresh_token: The refresh token received from /get_token.
+    """
+    try:
+        config = _load_jwt_config()
+        payload = jwt.decode(
+            body.refresh_token,
+            key=config["secret_key"],
+            algorithms=[config["algorithm"]],
+            audience=config["audience"],
+            issuer=config["issuer"],
+        )
+    except Exception as e:
+        Status.FAILED("Refresh token validation failed", error=str(e), traceback=False)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        ) from e
+
+    if payload.get("type") != "refresh":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Provided token is not a refresh token",
+        )
+
+    config = _load_jwt_config()
+    s = Status.SUCCESS("Access token refreshed successfully")
+    return TokenResponse().assign_status(
+        s,
+        access_token=_generate_jwt(),
+        refresh_token=body.refresh_token,
+        token_type="Bearer",
+        expires_in=config["expiry_minutes"] * 60,
+        refresh_expires_in=config["refresh_expiry_minutes"] * 60,
     )

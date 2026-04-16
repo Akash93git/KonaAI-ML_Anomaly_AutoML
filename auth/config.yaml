@@ -3,6 +3,7 @@ jwt:
   # IMPORTANT: Change this to a strong random secret before production deployment
   secret_key: "admin-secret-key"
   algorithm: "HS256"
-  expiry_minutes: 480  # 8 hours
+  expiry_minutes: 30
+  refresh_expiry_minutes: 10080  # 7 days
   audience: "Spectrum"
   issuer: "Spectrum"

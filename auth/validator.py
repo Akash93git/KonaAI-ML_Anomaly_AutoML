@@ -56,3 +56,10 @@ async def validate_token(
             detail="Invalid or expired token",
         ) from e
 
+    # Refresh tokens must not be used to call API endpoints directly
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Refresh tokens cannot be used to access API endpoints. Use /api/auth/refresh_token to get a new access token.",
+        )
+
