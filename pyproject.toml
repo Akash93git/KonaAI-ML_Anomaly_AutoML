@@ -15,6 +15,16 @@ dependencies = [
     "spacy>=3.8.11",
     "en-core-web-sm",
     "pyinstaller>=6.18.0",
+    "ipykernel>=7.2.0",
+    "openpyxl>=3.1.5",
+    "tensorflow-cpu>=2.20.0",
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+    "torchaudio>=2.10.0",
+    "torchinfo>=1.8.0",
+    "matplotlib>=3.10.8",
+    "captum>=0.8.0",
+    "ipywidgets>=8.1.8",
 ]
 
 [tool.uv.sources]
