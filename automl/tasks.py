@@ -25,6 +25,57 @@ from automl.submodule import Submodule
 from automl.training_pipeline import TrainingPipeline
 from automl.utils import config
 
+_TRAIN_AUDIT_TABLE = "[App].[AutoMLTrainAudit]"
+_TASK_STATUS_INPROGRESS = 3
+_TASK_STATUS_COMPLETED = 4
+_TASK_STATUS_FAILED = 5
+
+
+def _update_train_audit(
+    instance_id: str,
+    task_id: str,
+    task_status: int,
+    status_message: str = "",
+    experiment_id: str = None,
+    experiment_name: str = None,
+    training_start_time: datetime = None,
+    training_end_time: datetime = None,
+) -> None:
+    """Update the AutoMLTrainAudit table with the current training task status."""
+    try:
+        instance = GlobalSettings.instance_by_id(instance_id)
+        if not instance:
+            return
+
+        safe_message = status_message.replace("'", "''") if status_message else ""
+        fields = [
+            f"TaskStatus = {task_status}",
+            f"StatusMessage = '{safe_message}'",
+        ]
+        if experiment_id is not None:
+            fields.append(f"ExperimentID = '{experiment_id}'")
+        if experiment_name is not None:
+            safe_name = str(experiment_name).replace("'", "''")
+            fields.append(f"ExperimentName = '{safe_name}'")
+        if training_start_time is not None:
+            fields.append(f"TrainingStartTime = '{training_start_time.isoformat()}'")
+        if training_end_time is not None:
+            fields.append(f"TrainingEndTime = '{training_end_time.isoformat()}'")
+
+        query = (
+            f"UPDATE {_TRAIN_AUDIT_TABLE} "
+            f"SET {', '.join(fields)} "
+            f"WHERE TaskId = '{task_id}'"
+        )
+        instance.settings.masterdb.execute_query(query)
+    except Exception as _e:
+        Status.FAILED(
+            "Failed to update train audit status",
+            error=_e,
+            task_id=task_id,
+            task_status=task_status,
+        )
+
 
 @celery.task(
     name="AutoML - Train Models",
@@ -59,6 +110,14 @@ def train_model(self, module: str, submodule: str, instance_id: str):
         # collect training data
         start_time = datetime.now(timezone.utc)
         submodule_obj = Submodule(module, submodule, instance_id)
+
+        _update_train_audit(
+            instance_id=instance_id,
+            task_id=task_id,
+            task_status=_TASK_STATUS_INPROGRESS,
+            status_message="Training in progress",
+        )
+
         s = Status.INFO(
             "Starting training",
             task_id=task_id,
@@ -99,6 +158,21 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             end_time=datetime.now(timezone.utc),
         )
 
+        _update_train_audit(
+            instance_id=instance_id,
+            task_id=task_id,
+            task_status=_TASK_STATUS_COMPLETED,
+            status_message="Training completed successfully",
+            experiment_id=(
+                str(pipeline.experiment.experiment_id) if pipeline.experiment else None
+            ),
+            experiment_name=(
+                pipeline.experiment.name if pipeline.experiment else None
+            ),
+            training_start_time=start_time,
+            training_end_time=datetime.now(timezone.utc),
+        )
+
         # send notification
         notifier.add_content("Training Outcome", s.to_dict())
         notifier.send(f"{module} {submodule} AutoML Training Completed")
@@ -114,6 +188,15 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             start_time=start_time,
             end_time=datetime.now(timezone.utc),
             traceback=True,
+        )
+
+        _update_train_audit(
+            instance_id=instance_id,
+            task_id=task_id,
+            task_status=_TASK_STATUS_FAILED,
+            status_message=str(_e),
+            training_start_time=start_time,
+            training_end_time=datetime.now(timezone.utc),
         )
 
         # send notification
