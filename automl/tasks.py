@@ -23,58 +23,12 @@ from automl.prediction_pipeline import LastPredictionDetails
 from automl.prediction_pipeline import PredictionPipeline
 from automl.submodule import Submodule
 from automl.training_pipeline import TrainingPipeline
+from automl.task_audit import TASK_STATUS_COMPLETED
+from automl.task_audit import TASK_STATUS_FAILED
+from automl.task_audit import TASK_STATUS_INPROGRESS
+from automl.task_audit import update_etl_workflow_stage
+from automl.task_audit import update_train_audit
 from automl.utils import config
-
-_TRAIN_AUDIT_TABLE = "[App].[AutoMLTrainAudit]"
-_TASK_STATUS_INPROGRESS = 3
-_TASK_STATUS_COMPLETED = 4
-_TASK_STATUS_FAILED = 5
-
-
-def _update_train_audit(
-    instance_id: str,
-    task_id: str,
-    task_status: int,
-    status_message: str = "",
-    experiment_id: str = None,
-    experiment_name: str = None,
-    training_start_time: datetime = None,
-    training_end_time: datetime = None,
-) -> None:
-    """Update the AutoMLTrainAudit table with the current training task status."""
-    try:
-        instance = GlobalSettings.instance_by_id(instance_id)
-        if not instance:
-            return
-
-        safe_message = status_message.replace("'", "''") if status_message else ""
-        fields = [
-            f"TaskStatus = {task_status}",
-            f"StatusMessage = '{safe_message}'",
-        ]
-        if experiment_id is not None:
-            fields.append(f"ExperimentID = '{experiment_id}'")
-        if experiment_name is not None:
-            safe_name = str(experiment_name).replace("'", "''")
-            fields.append(f"ExperimentName = '{safe_name}'")
-        if training_start_time is not None:
-            fields.append(f"TrainingStartTime = '{training_start_time.isoformat()}'")
-        if training_end_time is not None:
-            fields.append(f"TrainingEndTime = '{training_end_time.isoformat()}'")
-
-        query = (
-            f"UPDATE {_TRAIN_AUDIT_TABLE} "
-            f"SET {', '.join(fields)} "
-            f"WHERE TaskId = '{task_id}'"
-        )
-        instance.settings.masterdb.execute_query(query)
-    except Exception as _e:
-        Status.FAILED(
-            "Failed to update train audit status",
-            error=_e,
-            task_id=task_id,
-            task_status=task_status,
-        )
 
 
 @celery.task(
@@ -111,10 +65,10 @@ def train_model(self, module: str, submodule: str, instance_id: str):
         start_time = datetime.now(timezone.utc)
         submodule_obj = Submodule(module, submodule, instance_id)
 
-        _update_train_audit(
+        update_train_audit(
             instance_id=instance_id,
             task_id=task_id,
-            task_status=_TASK_STATUS_INPROGRESS,
+            task_status=TASK_STATUS_INPROGRESS,
             status_message="Training in progress",
         )
 
@@ -158,10 +112,10 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             end_time=datetime.now(timezone.utc),
         )
 
-        _update_train_audit(
+        update_train_audit(
             instance_id=instance_id,
             task_id=task_id,
-            task_status=_TASK_STATUS_COMPLETED,
+            task_status=TASK_STATUS_COMPLETED,
             status_message="Training completed successfully",
             experiment_id=(
                 str(pipeline.experiment.experiment_id) if pipeline.experiment else None
@@ -190,10 +144,10 @@ def train_model(self, module: str, submodule: str, instance_id: str):
             traceback=True,
         )
 
-        _update_train_audit(
+        update_train_audit(
             instance_id=instance_id,
             task_id=task_id,
-            task_status=_TASK_STATUS_FAILED,
+            task_status=TASK_STATUS_FAILED,
             status_message=str(_e),
             training_start_time=start_time,
             training_end_time=datetime.now(timezone.utc),
@@ -273,6 +227,8 @@ def predict_from_model(
         model_obj: Model = mt.get_model_by_name(model_name=model)
         if model_obj is None or not model_obj.model:
             raise FileNotFoundError("Model file not found.")
+        
+        update_etl_workflow_stage(instance_id, task_id, TASK_STATUS_INPROGRESS)
 
         s = Status.INFO(
             "Starting prediction",
@@ -339,6 +295,8 @@ def predict_from_model(
                     status=APPLICATION_STATUS.SUCCESS,
                     description="automl",
                 )
+
+                update_etl_workflow_stage(instance_id, task_id, TASK_STATUS_COMPLETED)
             else:
                 raise RuntimeError("Risk scoring failed. Contact support.")
 
@@ -365,6 +323,8 @@ def predict_from_model(
             error=_e,
             traceback=False,
         )
+
+        update_etl_workflow_stage(instance_id, task_id, TASK_STATUS_FAILED)
 
         # send notification
         notifier.add_content("Failure Details", s.to_dict())
